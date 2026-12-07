@@ -1,0 +1,29 @@
+diff --git a/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp b/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
+index cacd653..2745eb8 100644
+--- a/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
++++ b/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
+@@ -449,15 +449,15 @@ private:
+     //==============================================================================
+     DylibHandle webkitLib, jsLib, soupLib;
+ 
+-    DylibHandle gtkLib    { "libgtk-3.so" },
+-                glib      { "libglib-2.0.so" };
+-
+-    const bool webKitIsAvailable =    (   openWebKitAndDependencyLibraries ({ "libwebkit2gtk-4.1.so",
+-                                                                              "libjavascriptcoregtk-4.1.so",
+-                                                                              "libsoup-3.0.so" })
+-                                       || openWebKitAndDependencyLibraries ({ "libwebkit2gtk-4.0.so",
+-                                                                              "libjavascriptcoregtk-4.0.so",
+-                                                                              "libsoup-2.4.so" }))
++    DylibHandle gtkLib    { "libgtk-3.so.0" },
++                glib      { "libglib-2.0.so.0" };
++
++    const bool webKitIsAvailable =    (   openWebKitAndDependencyLibraries ({ "libwebkit2gtk-4.1.so.0",
++                                                                              "libjavascriptcoregtk-4.1.so.0",
++                                                                              "libsoup-3.0.so.0" })
++                                       || openWebKitAndDependencyLibraries ({ "libwebkit2gtk-4.0.so.37",
++                                                                              "libjavascriptcoregtk-4.0.so.18",
++                                                                              "libsoup-2.4.so.1" }))
+                                    && loadWebkitSymbols()
+                                    && loadGtkSymbols()
+                                    && loadJsLibSymbols()

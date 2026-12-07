@@ -1,0 +1,159 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']    # not tags: a version tag runs release.yml, which calls this workflow
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the oldest Linux still offered: a binary needs at least the C library it was built with (here glibc 2.35)
+          - name: Linux
+            os: ubuntu-22.04
+          - name: macOS
+            os: macos-latest
+          - name: Windows
+            os: windows-2022
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Keep line endings as committed (the dsp56300 patch must apply)
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev \
+            libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev
+
+      - name: WebView2 SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Register-PackageSource -Name nugetRepository -Location https://www.nuget.org/api/v2 -ProviderName NuGet -Force -ErrorAction SilentlyContinue
+          Install-Package Microsoft.Web.WebView2 -Scope CurrentUser -RequiredVersion 1.0.1901.177 -Source nugetRepository -Force
+
+      # third_party/ is not in the repository: the same pinned versions as in the README
+      - name: Dependencies
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 8.0.15 https://github.com/juce-framework/JUCE third_party/JUCE8
+          git -C third_party/JUCE8 apply ../../plugin/patches/juce8-linux-webview.patch
+          git clone https://github.com/dsp56300/dsp56300 third_party/dsp56300
+          git -C third_party/dsp56300 checkout 5694221
+          git -C third_party/dsp56300 submodule update --init --recursive
+          git -C third_party/dsp56300 apply ../../sim/patches/dsp56300-dl4.patch
+
+      - name: Configure
+        shell: bash
+        run: |
+          opts=()
+          if [ "$RUNNER_OS" = "Linux" ]; then opts+=(-G Ninja); fi
+          # one binary for Apple Silicon and Intel Macs; the oldest macOS is set in plugin/CMakeLists.txt
+          if [ "$RUNNER_OS" = "macOS" ]; then opts+=("-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"); fi
+          cmake -S plugin -B plugin/build "${opts[@]}" -DCMAKE_BUILD_TYPE=Release
+
+      # every format the platform has: VST3 and the standalone app, on macOS also the Audio Unit
+      - name: Build
+        run: cmake --build plugin/build --config Release --target EchoDock_All --parallel
+
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p out
+          cp -R "plugin/build/EchoDock_artefacts/Release/VST3/Echo Dock.vst3" out/
+          cp -R plugin/build/EchoDock_artefacts/Release/Standalone/* out/
+          if [ "$RUNNER_OS" = "macOS" ]; then cp -R "plugin/build/EchoDock_artefacts/Release/AU/Echo Dock.component" out/; fi
+          # a binary must never travel without its licences and the pointer to its source
+          cp README.md out/
+          plugin/collect-licenses.sh out/licenses
+
+      # What the binaries need from the machine they run on. A build that needs more than the README promises fails here
+      - name: Check what the binaries need
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            for f in "out/Echo Dock.vst3/Contents/x86_64-linux/Echo Dock.so" "out/Echo Dock"; do
+              glibc=$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -V -u | tail -1)
+              echo "$f needs $glibc"
+              if [ "$(printf '%s\n' GLIBC_2.35 "$glibc" | sort -V | tail -1)" != "GLIBC_2.35" ]; then
+                echo "::error::$f needs $glibc, more than glibc 2.35"; exit 1
+              fi
+              # the WebView's libraries are loaded by name when the editor opens. A name without a version at its end
+              # (libgtk-3.so) exists only where the development packages are, as on this runner: the editor stays empty elsewhere
+              libs=$(grep -a -o -E 'lib(webkit2gtk|javascriptcoregtk|soup|gtk|glib)-[0-9.]+\.so[.0-9]*' "$f" | sort -u)
+              echo "$f loads:" $libs
+              if [ -z "$libs" ] || echo "$libs" | grep -E '\.so$'; then
+                echo "::error::$f loads WebView libraries by names that only development packages install"; exit 1
+              fi
+            done
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            for f in "out/Echo Dock.vst3/Contents/MacOS/Echo Dock" "out/Echo Dock.component/Contents/MacOS/Echo Dock" "out/Echo Dock.app/Contents/MacOS/Echo Dock"; do
+              archs=$(lipo -archs "$f")
+              echo "$f: $archs"
+              for a in arm64 x86_64; do
+                case " $archs " in *" $a "*) ;; *) echo "::error::$f has no $a part"; exit 1;; esac
+                # an arm64 part cannot say less than macOS 11, the first one for Apple Silicon
+                min=$(vtool -arch $a -show-build "$f" | awk '$1 == "minos" { print $2 }')
+                echo "  $a: from macOS $min"
+                want=10.15; if [ "$a" = "arm64" ]; then want=11.0; fi
+                if [ "$(printf '%s\n' "$want" "$min" | sort -V | tail -1)" != "$want" ]; then
+                  echo "::error::$f ($a) needs macOS $min, more than $want"; exit 1
+                fi
+              done
+            done
+          else
+            vs="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath)"
+            dumpbin="$(find "$(cygpath -u "$vs")/VC/Tools/MSVC" -path '*Hostx64/x64/dumpbin.exe' | sort | tail -1)"
+            for f in "out/Echo Dock.vst3/Contents/x86_64-win/Echo Dock.vst3" "out/Echo Dock.exe"; do
+              dlls=$("$dumpbin" -dependents "$f" | grep -i '\.dll' | tr -d ' \r' | sort | tr '\n' ' ')
+              echo "$f: $dlls"
+              if echo "$dlls" | grep -i -E 'msvcp|vcruntime|ucrtbase|api-ms-win-crt'; then
+                echo "::error::$f needs the Visual C++ runtime"; exit 1
+              fi
+            done
+          fi
+
+      # What Logic and GarageBand do before they offer an Audio Unit: one that fails here does not show up there.
+      # The codes are PLUGIN_CODE and PLUGIN_MANUFACTURER_CODE in plugin/CMakeLists.txt
+      - name: Validate the Audio Unit
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "out/Echo Dock.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true    # so that the new component is seen
+          auval -v aufx Ecd1 Ecdk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: EchoDock-${{ matrix.name }}
+          path: out
+
+      # One archive per platform, for releases. An artifact drops the executable bits; a zip made here keeps them.
+      - name: Package
+        shell: bash
+        run: |
+          cd out
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip -bso0 ../EchoDock-${{ matrix.name }}.zip .
+          else
+            zip -r -y -q ../EchoDock-${{ matrix.name }}.zip .
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.name }}
+          path: EchoDock-${{ matrix.name }}.zip
+          compression-level: 0

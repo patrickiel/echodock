@@ -1,0 +1,16 @@
+# Never publish ROM images or anything extracted from them
+dumps/*
+!dumps/NOTES.md
+*.bin
+*.BIN
+*.p24
+*.asm
+*.wav
+*.f32
+# builds
+sim/build*/
+*.log
+__pycache__/
+third_party
+plugin/build*/
+*.cmake.log

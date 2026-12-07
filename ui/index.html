@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (c) 2026 Patrick Demichiel -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Echo Dock</title>
+<!--
+  Editor page of the Echo Dock plugin, shown in its WebView. The whole pedal, in this project's own flat design:
+  the face on top (Mix, Repeat, Time; Mod and the function knob; the model and trails switches; tap tempo) and the
+  footswitch below, its ring lit while the effect is on.
+  Bridge to the host: see the end of the script.
+-->
+<style>
+/* One flat look: a green enclosure, charcoal controls, light marks, one accent for what is selected. No textures, no
+   gradients, no animation. Sizes on the face are in its 1000-wide layout (scaled .54); radii are 6 px or round. */
+:root {
+  --page: #18191c; --bar-ink: #e9eaec; --bar-muted: #8d9097; --bar-line: #3a3c41;
+  --body: #4c754e;      /* the enclosure */
+  --ink: #f4f5f0;       /* titles, outlines */
+  --muted: #b4c6b5;     /* names that are not selected, scale dots */
+  --line: #3b5d3d;      /* dividers, rings */
+  --control: #1f2124;   /* knobs, switches, buttons */
+  --control-down: #363a40;
+  --mark: #f4f5f0;      /* pointers, switch thumbs */
+  --accent: #ffd23f;    /* the selected name */
+  --font: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", "Nimbus Sans", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; color: var(--bar-ink); background: var(--page); overflow: hidden;
+  user-select: none; -webkit-user-select: none; font: 14px/1.2 var(--font); }
+/* the bar and the dialogs stay at their size; only the pedal scales, to fill the space under the bar */
+#bar { position: absolute; left: 0; right: 0; top: 0; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  color: var(--bar-muted); font-size: 13px; }
+#view { position: absolute; left: 0; right: 0; top: 36px; bottom: 0; overflow: hidden; }
+#stage { position: absolute; left: 50%; top: 50%; width: 640px; height: 710px; transform-origin: 50% 50%; }
+#bar button { flex: none; font: inherit; padding: 4px 10px; border: 1px solid var(--bar-line); border-radius: 6px; background: transparent; color: var(--bar-ink); cursor: pointer; }
+#bar button:hover { border-color: var(--bar-muted); }
+#status { flex: 1; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#status.note { color: var(--bar-ink); }
+
+/* ---------------------------------------------------------------- the enclosure: face on top, footswitch below */
+#pedal { position: absolute; left: 20px; top: 10px; width: 600px; height: 690px; border-radius: 24px;
+  background: var(--body); color: var(--ink); box-shadow: 0 12px 32px rgba(0,0,0,.45); }
+#divider { position: absolute; left: 30px; right: 30px; top: 484px; height: 28px; display: flex; align-items: center; gap: 18px;
+  font-size: 20px; font-weight: 700; letter-spacing: .32em; }
+#divider::before, #divider::after { content: ""; flex: 1; height: 2px; background: var(--line); }
+#pad { position: absolute; left: 250px; top: 546px; width: 100px; height: 100px; border-radius: 50%; cursor: pointer; touch-action: none;
+  background: var(--control); box-shadow: 0 0 0 6px var(--control), inset 0 0 0 16px var(--control), inset 0 0 0 18px var(--control-down); }
+#pad.on { background: var(--accent); box-shadow: 0 0 0 6px var(--control), inset 0 0 0 16px var(--accent), inset 0 0 0 18px #c9a22a; }	/* the cap lights while the effect is on */
+#pad.down { filter: brightness(.85); }
+body.empty #face, body.empty #pad { opacity: .35; pointer-events: none; }
+
+/* ---------------------------------------------------------------- the face, laid out at 1000 x 860 and scaled */
+#face { position: absolute; left: 30px; top: 24px; width: 1000px; height: 860px; transform: scale(.54); transform-origin: 0 0; }
+#face .t { position: absolute; white-space: nowrap; }
+.title { font-size: 40px; font-weight: 700; letter-spacing: .08em; transform: translate(-50%, -50%); }
+.dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--muted); }
+
+/* knobs: a charcoal disc with a light pointer */
+.knob { position: absolute; width: 128px; height: 128px; margin: -64px 0 0 -64px; border-radius: 50%; cursor: ns-resize; touch-action: none;
+  background: var(--control); }
+.knob .rot { position: absolute; inset: 0; border-radius: 50%; }
+.knob .ptr { position: absolute; left: 50%; top: 10px; width: 8px; height: 46px; margin-left: -4px; border-radius: 4px; background: var(--mark); }
+.val { position: absolute; transform: translate(-50%, -50%); padding: 4px 12px; border-radius: 6px; background: var(--control); color: var(--mark);
+  font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; visibility: hidden; pointer-events: none; }
+.val.show, .val.always { visibility: visible; }
+
+/* names to pick from: the function knob's, the model's, trails' */
+.lab, .opts span { font-size: 28px; font-weight: 600; letter-spacing: .02em; color: var(--muted); cursor: pointer; }
+.lab { padding: 2px 0; }
+.note { height: 1.3em; vertical-align: -.22em; margin-left: .1em; overflow: visible; }
+.lab:hover, .opts span:hover { color: var(--ink); }
+.lab.on, .opts span.on { color: var(--accent); }
+.opts { transform: translate(-50%, -50%); }
+.opts span.sep { cursor: default; padding: 0 .35em; }
+.opts span.sep:hover { color: var(--muted); }
+
+/* slide switches and the tap button */
+.slide { position: absolute; height: 44px; margin-top: -22px; border-radius: 6px; cursor: pointer; background: var(--control); }
+.slide .thumb { position: absolute; top: 4px; width: 40px; height: 36px; border-radius: 4px; background: var(--mark); }
+#tap { position: absolute; left: 430px; top: 700px; width: 140px; height: 56px; border-radius: 6px; cursor: pointer; touch-action: none;
+  background: var(--control); }
+#tap.down { background: var(--control-down); }
+
+/* no image installed yet */
+#drop { display: none; position: absolute; left: 0; right: 0; top: 36px; bottom: 0; padding: 12px; z-index: 6; align-items: center; justify-content: center; text-align: center; }
+body.empty #drop, body.dragging #drop { display: flex; }
+body.dragging #drop { background: rgba(0,0,0,.35); outline: 2px dashed rgba(255,255,255,.6); outline-offset: -8px; }
+#drop .box { position: relative; max-width: 470px; padding: 22px 26px; background: rgba(15,16,18,.92); color: var(--bar-ink); border-radius: 6px; line-height: 1.5; font-size: 15px;
+  box-shadow: 0 14px 30px rgba(0,0,0,.5); }
+#drop .box b { display: block; font-size: 18px; margin-bottom: 16px; }
+#drop .box b.over, body.dragging #drop .box b.idle, body.dragging #drop .ways, body.dragging #drop .small { display: none; }
+body.dragging #drop .box b.over { display: block; margin: 0; }
+#drop .ways { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; }
+#pick { font: inherit; padding: 8px 18px; border: 1px solid #5a5d63; border-radius: 6px; background: #2a2c30; color: var(--bar-ink); cursor: pointer; }
+#pick:hover { border-color: #7a7d83; }
+#drop .close { display: none; position: absolute; top: 6px; right: 8px; border: 0; background: none; color: var(--bar-muted); font-size: 18px; cursor: pointer; }
+body.preview #drop .close { display: block; }
+#drop .small { color: var(--bar-muted); font-size: 13px; margin-top: 18px; }
+
+#legal { display: none; position: absolute; inset: 0; padding: 12px; overflow: auto; z-index: 7; align-items: center; justify-content: center; background: rgba(10,11,12,.62); }
+#legal.open { display: flex; }
+#legal .box { position: relative; max-width: 580px; margin: auto; padding: 22px 26px 20px; background: #1b1c1f; border: 1px solid #3a3c41; border-radius: 6px;
+  line-height: 1.5; font-size: 15px; box-shadow: 0 18px 40px rgba(0,0,0,.5); }
+#legal .box b { display: block; font-size: 18px; letter-spacing: .1em; margin-bottom: 4px; }
+#legal .box p { margin: 10px 0 0; }
+#legal .box .src { user-select: text; -webkit-user-select: text; }
+#legal .box .small { color: var(--bar-muted); font-size: 13px; }
+#legal .close { position: absolute; top: 8px; right: 10px; border: 0; background: none; color: var(--bar-muted); font-size: 20px; cursor: pointer; }
+</style>
+</head>
+<body class="empty">
+<div id="bar">
+  <button id="add">Add flash image&hellip;</button>
+  <button id="about">About</button>
+  <span id="status"></span>
+</div>
+<div id="view"><div id="stage">
+  <div id="pedal">
+    <div id="face">
+      <div class="t title" style="left: 186px; top: 650px">MODEL</div>
+      <div class="slide" id="model" style="left: 124px; top: 728px; width: 124px"><div class="thumb"></div></div>
+      <div class="t opts" id="modelopts" style="left: 186px; top: 800px"></div>
+      <div class="t title" style="left: 500px; top: 650px">TAP</div>
+      <div id="tap" title="Tap tempo"></div>
+      <div class="t title" style="left: 814px; top: 650px">TRAILS</div>
+      <div class="slide" id="trails" style="left: 766px; top: 728px; width: 96px"><div class="thumb"></div></div>
+      <div class="t opts" id="trailsopts" style="left: 814px; top: 800px"></div>
+    </div>
+    <div id="divider">ECHO DOCK</div>
+    <div id="pad" title="Footswitch: effect on and off" role="button" aria-pressed="false" aria-label="Effect off"></div>
+  </div>
+</div></div>
+<div id="drop"><div class="box">
+      <button class="close" id="dropclose" title="Close (preview only)">&times;</button>
+      <b class="idle">Add your module's flash image</b>
+      <b class="over">Drop to add</b>
+      <div class="ways"><button id="pick">Choose a file&hellip;</button><span>or drop it here</span></div>
+      <div class="small">The 64 KB read of the module's SPI flash chip (.bin, or a .zip with it).<br>
+      No firmware ships with Echo Dock: read it from your own module.</div>
+</div></div>
+<div id="legal"><div class="box">
+    <button class="close" id="legalclose" title="Close">&times;</button>
+    <b>ECHO DOCK</b>
+    <p>Runs the DSP program of a delay module you own, read from its flash chip. No firmware is included or
+    downloaded. The module's own controller program is not available: the knob curves and model settings here are
+    this project's own, tuned by ear.</p>
+    <p>Copyright &copy; 2026 Patrick Demichiel. This is free software: you may use, change and share it under the
+    GNU Affero General Public License, version 3. It comes with NO WARRANTY.</p>
+    <p class="src">Source code: https://github.com/patrickiel/echodock</p>
+    <p class="small">Line 6, ToneCore and Echo Park are trademarks of Yamaha Guitar Group, Inc., named here only to
+    say which firmware Echo Dock runs. Echo Dock is an independent project, not affiliated with or endorsed by Yamaha
+    Guitar Group or Line 6. VST is a registered trademark of Steinberg Media Technologies GmbH.</p>
+  </div></div>
+</div>
+
+<script>
+"use strict";
+// Function knob positions, clockwise (owner's manual); 11 positions 30 degrees apart, Normal at 7 o'clock.
+// Note symbols, drawn as SVG so they read at any size: a quarter, a dotted 8th, and an 8th marked as a triplet.
+// One 24-unit-high drawing: the head sits on the baseline, the stem rises to the cap height and above.
+function note({ flag = false, dot = false, three = false } = {}) {
+  let w = 11, g = '<ellipse cx="5" cy="19.6" rx="4.6" ry="3.3" transform="rotate(-22 5 19.6)"/><rect x="8.2" y="1" width="2" height="18.6"/>';
+  if (flag) { g += '<path d="M10.2 1 C10.8 5.5 16.6 7.6 15.4 14 C14.8 10.4 12.8 8.8 10.2 8.4 Z"/>'; w = 16; }
+  if (dot) { g += '<circle cx="16" cy="19.6" r="2.1"/>'; w = 18.5; }
+  if (three) { g += '<text x="16.5" y="9" font-size="10" font-weight="700" font-family="inherit">3</text>'; w = 23; }
+  return `<svg class="note" viewBox="0 0 ${w} 24" style="width: ${(w / 24 * 1.3).toFixed(3)}em" fill="currentColor" aria-hidden="true">${g}</svg>`;
+}
+const FUNCS = [`NORMAL (TAP ${note()})`, `TAP ${note({ flag: true, three: true })}`, `TAP ${note({ flag: true, dot: true })}`, "SLAP", "SWELL",
+  "SWEEP", "DUCKING", "MULTI 1", "MULTI 2", "PING PONG", "REVERSE"];
+const FUNC_TITLES = ["Normal: taps are quarter notes", "Tap quarter notes, echoes in 8th note triplets", "Tap quarter notes, echoes in dotted 8ths",
+  "Slap: 10-150 ms on the knob, taps give 16ths", "Swell: auto volume swell", "Sweep: a sweeping filter in the repeats",
+  "Ducking: echoes drop while you play", "Multi 1: rhythmic multi-tap", "Multi 2: another multi-tap pattern",
+  "Ping Pong: left and right in turn", "Reverse: backwards echoes"];
+const FUNC_KNOB = [658, 437];
+// each name sits on a circle round the knob, in line with its position: those on the left end there, those on the right
+// start there, the top one is centred on it
+const FUNC_R = 122;
+const MODELS = ["TAPE", "DIGITAL", "ANALOG"];
+// id, name, knob centre, title height
+const KNOBS = [["mix", "MIX", 186, 158, 38], ["repeat", "REPEAT", 500, 158, 38], ["time", "TIME", 814, 158, 38], ["mod", "MOD", 186, 441, 318]];
+const S = { k: { mix: 0.4, repeat: 0.35, time: 0.45, mod: 0 }, func: 0, model: 1, trails: false, on: true,
+  delay: 500, tapped: false, installed: false, version: "" };
+const $ = (q) => document.querySelector(q);
+const face = $("#face");
+
+// ---------------------------------------------------------------- host bridge
+// UI -> host: event "echodock" {type: param {id, value} | gesture {id, begin} | choice {id, value} | toggle {id, value}
+//   | tap | footswitch | addFlash | flashData {data (base64)} for each file of a drop, then flashDone}
+// Host -> UI: event "echodock" {fn, args} -> window.echodock[fn](...args)
+const bridge = (() => {
+  const j = window.__JUCE__;
+  if (j && j.backend) return { live: true, send: (type, p = {}) => j.backend.emitEvent("echodock", { type, ...p }) };
+  return { live: false, send: () => {} };
+})();
+
+// ---------------------------------------------------------------- curves, as in core/controller.cpp
+const knobMs = (v, f) => f === 3 ? 10 * Math.pow(15, v) : 53 * Math.pow(2235 / 53, v);
+const msKnob = (ms, f) => { const [lo, hi] = f === 3 ? [10, 150] : [53, 2235]; return Math.min(1, Math.max(0, Math.log(ms / lo) / Math.log(hi / lo))); };
+// Where a knob is drawn. While tap tempo sets the delay, Time points at the tapped time (at its end stop past 2.235 s):
+// only the drawing moves, the parameter stays, and turning the knob carries on from there, which takes over from the
+// taps without a jump.
+const shown = (id) => id === "time" && S.tapped ? msKnob(S.delay, S.func) : S.k[id];
+function knobText(id) {
+  const v = S.k[id];
+  if (id === "time") return S.tapped ? `${Math.round(S.delay)} ms (tap)` : `${Math.round(knobMs(v, S.func))} ms`;
+  return Math.round(v * 100);
+}
+
+// ---------------------------------------------------------------- knobs
+function add(cls, x, y, html = "") {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.style.left = x + "px"; el.style.top = y + "px";
+  el.innerHTML = html;
+  face.appendChild(el);
+  return el;
+}
+const knobHtml = '<div class="rot"><div class="ptr"></div></div>';
+const kAngle = (v) => -150 + v * 300;
+function buildKnobs() {
+  for (const [id, name, x, y, ty] of KNOBS) {
+    add("t title", x, ty, name);
+    for (let i = 0; i <= 10; ++i) {
+      const a = (-150 + i * 30) * Math.PI / 180;
+      add("dot", x + Math.sin(a) * 88, y - Math.cos(a) * 88);
+    }
+    const k = add("knob", x, y, knobHtml);
+    k.dataset.id = id;
+    const val = add("t val", x, y + 118);
+    val.dataset.id = id;
+    let y0 = 0, v0 = 0, drag = false;
+    k.addEventListener("pointerenter", () => val.classList.add("show"));
+    k.addEventListener("pointerleave", () => { if (!drag) val.classList.remove("show"); });
+    k.addEventListener("pointerdown", (e) => {
+      k.setPointerCapture(e.pointerId); y0 = e.clientY; v0 = shown(id); drag = true;
+      val.classList.add("show");
+      bridge.send("gesture", { id, begin: true });
+    });
+    k.addEventListener("pointermove", (e) => {
+      if (!k.hasPointerCapture(e.pointerId)) return;
+      setKnob(id, Math.min(1, Math.max(0, v0 + (y0 - e.clientY) / (e.shiftKey ? 800 : 200))), true);
+    });
+    const end = (e) => {
+      drag = false;
+      if (!k.matches(":hover")) val.classList.remove("show");
+      if (k.hasPointerCapture(e.pointerId)) { k.releasePointerCapture(e.pointerId); bridge.send("gesture", { id, begin: false }); }
+    };
+    k.addEventListener("pointerup", end);
+    k.addEventListener("pointercancel", end);
+    k.addEventListener("dblclick", () => setKnob(id, 0.5, true));
+    k.addEventListener("wheel", (e) => { e.preventDefault(); setKnob(id, Math.min(1, Math.max(0, shown(id) - Math.sign(e.deltaY) * 0.02)), true); }, { passive: false });
+  }
+  // the delay time is always shown: it is what tap tempo sets
+  document.querySelector('.val[data-id="time"]').classList.add("always");
+}
+function renderKnob(id) {
+  const k = document.querySelector(`.knob[data-id="${id}"]`);
+  if (!k) return;
+  k.querySelector(".rot").style.transform = `rotate(${kAngle(shown(id))}deg)`;
+  document.querySelector(`.val[data-id="${id}"]`).textContent = knobText(id);
+}
+function setKnob(id, v, fromUi) {
+  S.k[id] = v;
+  if (fromUi && id === "time") S.tapped = false;	// turning Time takes over from the taps; the host confirms with setTempo
+  renderKnob(id);
+  if (fromUi) bridge.send("param", { id, value: v });
+}
+
+// ---------------------------------------------------------------- function knob
+const fAngle = (i) => -150 + i * 30;
+function buildFunc() {
+  FUNCS.forEach((name, i) => {
+    const a = fAngle(i) * Math.PI / 180, sx = Math.sin(a), r = FUNC_R + (Math.abs(sx) < 0.1 ? 26 : 0);	// the top one clears its neighbours
+    const l = add("t lab", FUNC_KNOB[0] + sx * r, FUNC_KNOB[1] - Math.cos(a) * r);
+    l.innerHTML = name;
+    l.title = FUNC_TITLES[i];
+    l.style.transform = `translate(${sx < -0.1 ? -100 : sx > 0.1 ? 0 : -50}%, -50%)`;
+    l.addEventListener("click", () => setFunc(i, true));
+  });
+  const k = add("knob", FUNC_KNOB[0], FUNC_KNOB[1], knobHtml);
+  k.id = "funcknob";
+  k.style.cursor = "grab";
+  let y0 = 0, f0 = 0;
+  k.addEventListener("pointerdown", (e) => { k.setPointerCapture(e.pointerId); y0 = e.clientY; f0 = S.func; });
+  k.addEventListener("pointermove", (e) => {
+    if (!k.hasPointerCapture(e.pointerId)) return;
+    const f = Math.min(10, Math.max(0, f0 + Math.round((y0 - e.clientY) / 16)));
+    if (f !== S.func) setFunc(f, true);
+  });
+  k.addEventListener("pointerup", (e) => k.releasePointerCapture(e.pointerId));
+  k.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const f = Math.min(10, Math.max(0, S.func - Math.sign(e.deltaY)));
+    if (f !== S.func) setFunc(f, true);
+  }, { passive: false });
+}
+function setFunc(i, fromUi) {
+  S.func = i;
+  $("#funcknob .rot").style.transform = `rotate(${fAngle(i)}deg)`;
+  document.querySelectorAll("#face .lab").forEach((el, n) => el.classList.toggle("on", n === i));
+  renderKnob("time");
+  if (fromUi) bridge.send("choice", { id: "function", value: i });
+}
+
+// ---------------------------------------------------------------- slide switches
+function buildSlide(sel, opts, onPick) {
+  const el = $(sel), names = $(sel + "opts");
+  names.innerHTML = opts.map((o) => `<span>${o}</span>`).join('<span class="sep">&middot;</span>');
+  names.querySelectorAll("span:not(.sep)").forEach((s, i) => s.addEventListener("click", () => onPick(i)));
+  el.addEventListener("click", (e) => {
+    const r = el.getBoundingClientRect();
+    onPick(Math.min(opts.length - 1, Math.floor((e.clientX - r.left) / r.width * opts.length)));
+  });
+}
+function renderSlide(sel, n, i) {
+  const el = $(sel), w = parseFloat(el.style.width);
+  el.querySelector(".thumb").style.left = `${4 + (w - 48) * i / (n - 1)}px`;
+  $(sel + "opts").querySelectorAll("span:not(.sep)").forEach((s, k) => s.classList.toggle("on", k === i));
+}
+function setModel(i, fromUi) {
+  S.model = i; renderSlide("#model", 3, i);
+  if (fromUi) bridge.send("choice", { id: "model", value: i });
+}
+function setTrails(on, fromUi) {
+  S.trails = on; renderSlide("#trails", 2, on ? 1 : 0);
+  if (fromUi) bridge.send("toggle", { id: "trails", value: on });
+}
+
+// ---------------------------------------------------------------- footswitch, tap
+function press(el, onDown) {
+  el.addEventListener("pointerdown", (e) => { el.setPointerCapture(e.pointerId); el.classList.add("down"); onDown(); });
+  const up = () => el.classList.remove("down");
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", up);
+}
+function setupFeet() {
+  press($("#pad"), () => { if (bridge.live) bridge.send("footswitch"); else setOn(!S.on); });
+  press($("#tap"), () => bridge.send("tap"));
+}
+function setOn(on) {
+  S.on = on;
+  const pad = $("#pad");
+  pad.classList.toggle("on", on);
+  pad.setAttribute("aria-pressed", on);
+  pad.setAttribute("aria-label", on ? "Effect on" : "Effect off");
+}
+
+// ---------------------------------------------------------------- flash image: button and drag & drop
+for (const b of ["#add", "#pick"]) $(b).addEventListener("click", () => bridge.send("addFlash"));
+function toBase64(buf) {
+  const b = new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+const wanted = (f) => f && (f.size <= 1024 * 1024 || (/\.zip$/i.test(f.name) && f.size < 32 * 1024 * 1024));
+async function sendFiles(files) {
+  for (const f of files.filter(wanted)) bridge.send("flashData", { data: toBase64(await f.arrayBuffer()) });
+  bridge.send("flashDone");
+}
+let dragDepth = 0;
+addEventListener("dragenter", (e) => { e.preventDefault(); if (++dragDepth === 1) document.body.classList.add("dragging"); });
+addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0; document.body.classList.remove("dragging");
+  sendFiles([...e.dataTransfer.files]).catch(() => {});
+});
+
+// ---------------------------------------------------------------- about
+(() => {
+  const box = $("#legal");
+  const show = (on) => box.classList.toggle("open", on);
+  $("#about").addEventListener("click", () => show(true));
+  $("#legalclose").addEventListener("click", () => show(false));
+  box.addEventListener("pointerdown", (e) => { if (e.target === box) show(false); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") show(false); });
+})();
+
+// ---------------------------------------------------------------- host -> UI
+let noteTimer = 0;
+function showStatus() {
+  if (noteTimer) return;
+  const st = $("#status");
+  st.className = "";
+  // the version only: the footswitch shows on and off, the Time knob the delay time
+  st.textContent = !S.installed ? "" : `flash v${S.version}`;
+}
+window.echodock = {
+  setFlash: (installed, version) => {
+    S.installed = !!installed; S.version = version || "";
+    document.body.classList.toggle("empty", !S.installed);
+    showStatus();
+  },
+  setParam: (id, v) => setKnob(id, v, false),
+  setChoice: (id, i) => { if (id === "function") setFunc(i, false); else if (id === "model") setModel(i, false); },
+  setToggle: (id, on) => { if (id === "trails") setTrails(on, false); else if (id === "on") { setOn(on); showStatus(); } },
+  // quarter note and delay time (ms), whether tap tempo set them, and the number of taps so far. The delay time is
+  // shown; the tap button does not blink the tempo
+  setTempo: (quarter, delay, tapped) => {
+    S.delay = delay; S.tapped = !!tapped;
+    renderKnob("time");
+    showStatus();
+  },
+  setDragging: (on) => document.body.classList.toggle("dragging", !!on),
+  notify: (text) => {
+    const st = $("#status");
+    st.textContent = text; st.className = "note";
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => { noteTimer = 0; showStatus(); }, 5000);
+  },
+};
+if (bridge.live && window.__JUCE__.backend.addEventListener)
+  window.__JUCE__.backend.addEventListener("echodock", (m) => window.echodock[m.fn]?.(...(m.args || [])));
+
+// ---------------------------------------------------------------- scaling and boot
+// The pedal lays out at 640 x 710 and scales to fit the space under the bar
+function fit() {
+  const v = $("#view"), s = Math.min(v.clientWidth / 640, v.clientHeight / 710);
+  $("#stage").style.transform = `translate(-50%, -50%) scale(${s})`;
+}
+addEventListener("resize", fit);
+fit();
+buildKnobs();
+buildFunc();
+buildSlide("#model", MODELS, (i) => setModel(i, true));
+buildSlide("#trails", ["OFF", "ON"], (i) => setTrails(i === 1, true));
+setupFeet();
+Object.keys(S.k).forEach(renderKnob);
+setFunc(S.func, false); setModel(S.model, false); setTrails(S.trails, false); setOn(S.on);
+if (!bridge.live) {
+  document.body.classList.add("preview");
+  const q = new URLSearchParams(location.search);	// for previewing in a browser: ?demo, &about
+  if (q.has("demo")) window.echodock.setFlash(true, "1.02");
+  else $("#status").textContent = "preview: not running in the plugin";
+  if (q.has("about")) $("#legal").classList.add("open");
+  $("#dropclose").addEventListener("click", () => document.body.classList.remove("empty"));
+}
+</script>
+</body>
+</html>

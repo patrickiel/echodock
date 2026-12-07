@@ -1,0 +1,209 @@
+# Echo Park (ToneCore) SPI flash: first pass
+
+Source: a read of a working module's SST25VF512 with a TL866 (64 KB).
+
+| file | sha256 |
+|---|---|
+| flash.bin | 8bcb9dc575782ca72bdb6b07e0a4ce5aa5cff46c1a515d07b8839ee9de9e6e12 |
+
+## Hardware (from falseelectronics.blogspot.com/2017/07/line-6-echo-park.html)
+- Module: P89LPC935 (80C51 derivative, its own program in on-chip flash), SST25VF512 SPI flash (64 KB),
+  knobs and switches.
+- Dock: DSP56364, codec, power, buffers. The DSP program comes from the module at power-up.
+
+## Flash layout
+Only 0x0000–0x0CDE is used; the rest is 0xFF.
+
+| offset | size | content |
+|---|---|---|
+| 0 | 2 | length, u16 BE = 0x0CDC: bytes from offset 3 to the end of the data |
+| 2 | 1 | checksum 0xA9 = sum of those 0x0CDC bytes mod 256 |
+| 3 | 4 | ASCII `0102` (version 1.02?) |
+| 7 | 3288 | 1096 DSP56300 words, 24-bit BE, packed, loaded at P:0..P:$447 |
+
+The flash holds **no 8051 code** and no knob tables: the LPC935's program is not in this image.
+The header is not the DSP's own bootstrap format, so the LPC935 reads it and sends it to the DSP
+(presumably by SHI bootstrap, like the DL4's 0x4930: count, address, words).
+
+`tools/extract.py <image> <out.p24>` checks the length and checksum and writes the program.
+Disassembly: `dsp.asm` (dsp56300's dsp56kDisassemble, `-pc 0`), which decodes cleanly.
+
+## DSP program
+- Full image with its own vector table: reset → P:$4E. PLL `PCTL = $FD01B1`.
+- ESAI: receive data → $16A, receive even data → $16F (per-sample processing), exception → $163.
+  Slots: RSMA/TSMA = 3, network mode, 32-bit slots (TSWS = $1F).
+- External memory: AAR0 = $2406B5, AAR1 = $2003B1, BCR = $124A5 (the delay line's SRAM in the dock).
+- Port C GPIO: PDRC = 2 when ready (P:$124), possibly a "ready" line to the MCU.
+- SHI slave (HCKR = $3000, HCSR = $1189), receive-FIFO interrupt at P:$44 → $128. State machine through X:$65.
+  Every word answers with HTX (0 unless stated):
+
+| command word | then | effect |
+|---|---|---|
+| bit 0 set | addr, value | X:addr = value. **Parameter write** |
+| bit 3 set | addr, dummy | the dummy's reply is X:addr. Parameter read |
+| other | – | ignored |
+
+This means the DSP gets ready-made X-memory values. The conversion from knob position to value (the
+curves, tap tempo, the switch logic) runs in the LPC935, so it is not in this image.
+
+## Clocks and memory
+- PCTL $FD01B1: MF 434, PD 16, so core = EXTAL × 27.125. A 3.6864 MHz crystal (a standard value; not
+  checked on a board) gives 99.99 MHz, inside the 56364's 100 MHz rating.
+- ESAI: HCK = core / 10, bit clock / 4, 2 slots of 32 bits → **Fs = core / 2560 = 39 060 Hz**.
+- External SRAM through AAR0 ($240000) / AAR1 ($200000), DMA in packing mode (BPAC set while audio runs):
+  three bus addresses per 24-bit sample, so an 8-bit SRAM, $80000 bytes = 512 KB. The delay ring is
+  X:$16 = $2AAAA samples (4.47 s), or $15555 per channel (2.24 s) when mode bit 9 is set.
+- X:$57 ≠ 0 zero-fills the SRAM by DMA channel 5 and clears itself.
+
+## Emulation (sim/probe.cpp)
+`sim/build/probe <image> --set addr=val ... --in impulse|click:N|sine:hz:amp|noise:amp --frames n --out f.f32`
+boots the program on dsp56300 (`third_party/`), settles, pokes X memory (what SHI command bit 0 does),
+plays the input and writes stereo float32. `--trace x:addr` records a word per sample. `--pins` sets port C
+inputs. `tools/run.py` wraps it.
+
+The JIT needs `supportBranchAtLoopEnd`: the DO loop at P:$195 ends with a BSR (the 4 parameter smoothers);
+without it only 2 of the 4 run.
+
+All values below were measured this way unless marked *(code)*: read from the disassembly only.
+
+## Parameter map
+Values are 24-bit words; "f" is the word as a fraction (−1..1). Smoothed pairs: the module writes the even
+address, the DSP glides the odd one toward it every sample (coefficient in brackets).
+
+### Always active
+| X addr | default | role | units / range |
+|---|---|---|---|
+| $0C | 0 | **run**: 0 = the whole delay engine is skipped, output = dry mono sum | 0 / ≠0. The module must set it |
+| $3C → $3D (→ $13) | – | **delay time** | samples × 32 (5 fraction bits, interpolated). Glides (Y:$22 = X:$18) |
+| $18 | $200 | delay-time glide coefficient: time constant ≈ 2²³ / X:$18 samples ($200: 16 k samples, 0.42 s) | tape-like pitch bend when time changes |
+| $11 | 0 | **repeats** (feedback) | gain = 4 × f: $200000 = unity, $100000 = each repeat half the last |
+| $3E → $3F | $400000 | **dry level** | f: $400000 → ×0.5 |
+| $40 → $41 | $400000 | **wet level** | ×4f relative to the delay input ($400000 → echo = 2 × input × X:$42) |
+| $42 → $43 | $7FFFFF | gain into the delay line | f |
+| $0D | $1258 | rate of LFO 1 (quadrature sine, Y:$4..$7) | rad/sample = f: $1258 → 3.48 Hz |
+| $36 | 0 | **mod depth**: LFO 1 moves the delay time | samples × 32, delay only gets shorter: swing = X:$36 / 32 samples |
+| $37 / $39 | 0 | random wander depths (two sample-and-hold generators, Y:$1D/$1F) | samples × 32. Tape wow/flutter |
+| $38 / $3A | $32DC | hold time of each random generator | samples ($32DC = 13 020 = 0.33 s) |
+| $3B | $7F96BF | smoothing of the delay-time modulation (two one-pole stages) | f near 1 |
+| $07 | 0 | bit 0: input stage at P:$432 (envelope/gain, constants X:$66–$6B) on L+R *(code; role unclear)* | |
+| $09 | 8 | written to port D (4 outputs) every sample: LED and/or relay *(code)* | bits 0–3 |
+| $64 | – | *read back by the module*: $7FFFFF when port C pin 7 is high and pin 8 low (a dock switch?) | |
+
+### Mode word X:$4A (r7), set by the module
+| bit | block | parameters | measured |
+|---|---|---|---|
+| 0 | **Swell**: onset detector over 1527-sample windows, gain ramp, 256-sample lookahead (P:$304) | X:$1F rise rate (default $792) *(code)* | |
+| 1 | **Sweep**: state-variable filter on the delay input, its frequency X:$14 driven by LFO 2 (P:$1D3, P:$2F9) | X:$0E LFO 2 rate, X:$0F/$10 sweep range, X:$15 damping, X:$5D / X:$63 output mix *(code)* | with the defaults (0) the echo disappears |
+| 2 | 3 one-pole low-passes in the loop (darker repeats) | X:$2D, $2E, $2F coefficients | $200000 each: −8 dB at 8 kHz |
+| 3 | biquad in the loop plus a direct path | X:$30–$34 coefficients, X:$35 direct gain | |
+| 4 | **Reverse**: windowed backwards read in chunks of the delay time (P:$364) | fade in $8BD2 per sample over 235 samples, out × $7D70A4 | |
+| 5 | **Ping Pong**: right channel adds a tap at half the delay | | −10 dB unless port C pin 9 is high |
+| 6 | **Multi**: extra heads, left at ¼ D, right at ¾ D | | |
+| 6+7 | **Multi 2**: heads at ⅜ D (left) and ½ D (right) | | |
+| 8 | **Ducking**: envelope (coef X:$23 = $7F96C0) vs threshold, gain = 1 − d + d·g | X:$24 threshold, X:$26 depth d, X:$5E recovery step; g decays × $7FFB53 per sample above the threshold | $26 = $7FFFFF: −10.6 dB after 0.15 s of a 0.2 sine |
+| 9 | stereo: two half-length rings, true stereo input. Set by the DSP itself from port C pins 9/7, only when bits 4–6 are clear | | |
+| A | **saturation** in the loop: x·k − x·\|x·k\| style soft clip | X:$59 drive, X:$5A extra shift (×2ⁿ), X:$5B output level | $59 = $7FFFFF, $5A = 2: 3rd harmonic −11 dB |
+| B | 2-pole low-pass on the wet output | X:$5C coefficient | $400000: −8 dB at 8 kHz |
+| C | **amplitude LFO** on the delay input (triangle) | X:$44 → $45 rate: period = 2²⁴ / X:$44 samples; X:$60 depth, X:$61 centre: gain = X:$61 + X:$60 × tri | |
+
+How this lines up with the pedal's controls (models Tape / Digital / Analog; Slap, Multi 1/2, Ping Pong,
+Reverse, Swell, Sweep, Ducking, Mod, tap tempo, max time 2.5 s): the special modes are bits 0, 1, 4, 5, 6/7, 8;
+the models are presumably combinations of bits 2, 3, A, B and C with the wow/flutter generators (Tape), which
+fits Analog = darker, saturated repeats and Digital = clean. Slap is presumably just a short time range chosen
+by the module. All of that, and every knob curve, is the LPC935's work and has to be designed.
+
+Still at 0 by default and needed for a sound: X:$0C (run), X:$11 (repeats), X:$3C (time), and for bit 1
+X:$0E/$0F/$10/$5D.
+
+## Second pass: the rest of the blocks
+All measured unless marked *(code)*.
+
+- **Sweep** (bit 1): a Chamberlin state-variable filter, band-pass output, in the loop (it filters every repeat).
+  Its frequency coefficient (f = 2 sin(pi fc / Fs)) is X:$10 + X:$0F * g, where g rises from 0 to 1 and back twice per
+  cycle of LFO 2 (rate X:$0E, rad/sample). X:$15 is the damping (×2: $200000 = Q 2), X:$5D the output level (×4),
+  X:$63 a one-pole smoothing of the output (0 = none, $7FFFFF = frozen).
+- **Swell** (bit 0): works with the default X:$1F = $792 (about 0.4 s from silence to full level on a held note).
+  It acts on the dry signal as well, and makes the input mono: it runs on L/2 + R/2 (P:$1B6..$1B9) and writes the
+  result into both input slots, Y:$0 and Y:$2 (P:$1C9..$1CC). Bit 9 stays set, so the rings are still two.
+- **Biquad** (bit 3), in the loop: y = 2 (c30 x[n-2] + c31 x[n-1] + c32 x[n] - c33 y[n-2] - c34 y[n-1]) + c35 x[n],
+  c3n = X:$3n, with error feedback *(code, checked with an RBJ low-pass and high-pass)*.
+- **Saturation** (bit A): y = (2x' - x'|x'|) * X:$5B with x' = x * X:$59 * 2^X:$5A, limited to ±1.
+- **Reverse** (bit 4): a read pointer that runs backwards from the write position for one delay time. It reads up
+  to twice the delay time back, so the delay time can't be longer than half the ring.
+- **Delay lines**: the clear (X:$57) runs one word past the 512 KB of SRAM (emulator: map up to $300000).
+- **Echo levels**: the stereo path (bit 9) gives an echo of 4 × X:$40 times the input, and the mono path
+  2 × X:$40 times L+R (not their mean). So a mono input fed to both sides gives the same echo in both paths for the
+  same X:$40, and one on the left alone gives 6 dB less in the mono path.
+- **Port C**: pin 9 or pin 7 high selects stereo processing for the functions that allow it (bits 4–6 clear).
+  Pin 9 low turns Ping Pong's right tap down by 10 dB. X:$64 = pin 7 high and pin 8 low, read back by the module
+  *(code)*. Likely jack sensing; the plugin holds pin 9 high.
+- **Latency**: input to output is 12 frames on the emulated dock.
+
+## The owner's manual (line6.com, Echo Park Pilot's Handbook rev D)
+- Knobs: Mix, Repeat ("1 repeat at the minimum, infinite when all the way up"), Time ("53 ms through 2.235 s per
+  side"), Mod (Analog: vibrato, Digital: chorus, Tape: wow & flutter). Function knob, clockwise: Normal (tap),
+  tap 8th triplet, tap dotted 8th, Slap, Swell, Sweep, Ducking, Multi 1, Multi 2, Ping Pong, Reverse. Model switch:
+  Tape, Digital, Analog. Trails switch.
+- Tap tempo: 53 ms to 2.5 s; triplet 13–833 ms, dotted 30–1875 ms, Slap 10–625 ms (knob 10–150 ms). The first
+  two taps set the tempo, more within 3 s are averaged. Turning Time overrides the tap. The LED flashes quarter
+  notes, green when on and amber in bypass.
+- Multi 1/2, Ping Pong and Reverse sum the inputs to mono; the dry signal stays stereo.
+
+The 2.235 s is the stereo ring ($15555 samples); 2.5 s fits only the mono ring. The Time knob covers the
+stereo ring, and taps beyond it can only be reached with one ring (or a mono input).
+
+## The controller (core/controller.cpp)
+What it does in place of the LPC935, all designed:
+
+| control | X memory |
+|---|---|
+| Time | $3C: log curve 53 ms .. 2.235 s (Slap 10 .. 150 ms); tap × subdivision, clamped to the manual's ranges and to the ring |
+| Repeat | $11: g = 1 - (1 - k)^1.6, ×1.06 for Tape and Analog |
+| Mix | a crossfade: $40 echo = min(1, 2k)^1.6 × input, $3E dry = min(1, 2(1 - k))^1.6 (full in bypass). Equal at the middle, echo only at the maximum |
+| Mod | Digital: chorus, LFO 0.6 Hz, up to 2 ms. Analog: vibrato, 4.5 Hz, up to 0.55 ms. Tape: random wow (1.2 ms, 0.3 s holds) and flutter (0.25 ms, 70 ms holds), and a 5.5 Hz LFO (0.08 ms) |
+| Tape | bits 2, 3, A: three one-poles at 0.6, a 40 Hz high-pass, saturation drive 0.75 |
+| Analog | bits 3, A: 2.6 kHz low-pass (Q 0.65), saturation drive 1.3 |
+| Digital | no tone blocks |
+| Sweep | 250 Hz .. 2.5 kHz, Q 1, LFO 2 at 0.25 Hz |
+| Ducking | threshold 0.02, depth 0.85, recovery 0.35 s |
+| Bypass | $42 (input to the delay) to 0; without trails also $40 and $11, and the ring is cleared on engaging |
+
+### Switching functions and models
+What the module does when the function knob or the model switch moves is the LPC935's, not in this image, and the
+manual says nothing of it. What the program shows: it polls its clear (X:$57) every sample, so the module uses it
+while running; and between a stereo and a mono function (bits 4–6) it lays the delay line out anew without clearing it
+itself, so what the line held would come back from the wrong places. So a new function or model starts with an empty
+delay line, and the dry signal passes. Making the change, the controller also has to keep it from clicking: the
+program reads the mode word every sample, so a block switched on or off mid-signal makes a step (up to 0.65 on a 0.25
+sine). It goes:
+
+1. The echo ($40), the input to the delay line ($42) and the repeats ($11) fade out over 8 ms, written into both
+   words of a smoothed pair one frame at a time. Switching Swell (bit 0) on or off fades the dry signal ($3E) too:
+   Swell works on the input, before the dry signal and the delay line.
+2. The new mode word and the rest are written; the delay time jumps instead of gliding.
+3. The delay line is cleared. Where the change is in the loop (bits 1, 2, 3, 6, 7, A: Sweep, the models' tone blocks,
+   Multi's heads fed back through Y:$D; or the layout) the clear waits 30 ms, for the blocks just switched on to ring
+   out on their old state (Tape's 40 Hz high-pass, τ ≈ 5 ms).
+4. Everything fades back in over 8 ms. After Swell comes on, the dry signal and the input wait 260 frames first:
+   Swell's 256-sample lookahead (Y:$58, P:$339) only moves while Swell is on and still holds the samples from the last
+   time.
+
+Against a switch made at once with a clear, the echo of what is played afterwards is the same (`tools/check.py`,
+`echodocktest`), and a switch makes no step above ~0.001 (against 0.1–0.65 before).
+
+The controller does not have the program clear (X:$57): its DMA fill of the SRAM goes through the emulator's per-word
+memory path, 5–8 ms within one frame, longer than a host's buffer (256 frames at 48 kHz: 5.3 ms), and the host's
+output drops out. `Dock::clearDelay` zeroes the same words directly in 0.05 ms. The JIT costs as much the first time a
+block runs, so `Dock` runs every block once when it boots (each mode word the controller uses, on noise and then
+silence, ~110 ms), then puts the program's X and Y memory back as they were, so that Ducking's gain and Swell's
+envelope do not start from where that run left them (the output is the same, bit for bit). After that no chunk of the
+plugin's takes more than 0.5 ms across every function and model change.
+
+For a mono output the plugin sums L and R, and the controller halves the dry level ($3E = $400000) and, except in
+Multi and Ping Pong (whose echoes come on one side at a time), the wet level, so that every echo keeps its level.
+
+## Open questions
+- The original's knob curves and per-model settings: only a SHI bus log of a real module (or a read of the
+  LPC935) can give them.
+- What X:$09 drives on the dock (port D, bits 0–3; default 8).
+- The X:$07 input stage (an envelope-controlled gain on L+R; off by default).

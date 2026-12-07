@@ -1,0 +1,97 @@
+diff --git a/source/dsp56kEmu/dma.cpp b/source/dsp56kEmu/dma.cpp
+index de5b522..a8ff858 100644
+--- a/source/dsp56kEmu/dma.cpp
++++ b/source/dsp56kEmu/dma.cpp
+@@ -142,7 +142,24 @@ namespace dsp56k
+ 	void DmaChannel::setDCR(const TWord _controlRegister)
+ 	{
+ 		if(m_dcr == _controlRegister)
+-			return;
++		{
++			// A DE triggered transfer is done two core cycles per word after it starts. Firmware that starts the next one
++			// by writing the same DCR again (the Line 6 DL4 moves one delay line word per write, inside a long interrupt
++			// where the peripherals do not run) finds the previous one finished on the chip. Finish it here, then start
++			// the new one below. Any other rewrite of an unchanged DCR changes nothing, as before
++			if(!bitvalue(_controlRegister, De) || isRequestTrigger() || m_pendingTransfer <= 0)
++				return;
++
++			if(m_dataTransferred || execTransfer())
++			{
++				m_pendingTransfer = 0;
++				m_dataTransferred = false;
++				finishTransfer();
++			}
++
++			if(m_dcr == _controlRegister)
++				return;	// a mode that keeps DE set
++		}
+ 
+ 		// Re-configuration: drop any previous trigger registration and clear the armed flag
+ 		// so arm() can re-initialize the working counters with the new DCR settings.
+diff --git a/source/dsp56kEmu/shi.cpp b/source/dsp56kEmu/shi.cpp
+index 8ee763a..2f4987c 100644
+--- a/source/dsp56kEmu/shi.cpp
++++ b/source/dsp56kEmu/shi.cpp
+@@ -80,6 +80,8 @@ namespace dsp56k
+ 		case HCKR:
+ 			return m_hckr;
+ 		case HCSR:
++			if(!m_rxCount && m_callbackPoll && bittest(m_hcsr, HCSR_HEN))
++				m_callbackPoll();
+ 			return m_hcsr;
+ 		case HSAR:
+ 			return m_hsar;
+@@ -153,7 +155,7 @@ namespace dsp56k
+ 		}
+ 	}
+ 
+-	TWord SHI::exchange(const TWord _fromPeer)
++	TWord SHI::exchange(const TWord _fromPeer, const bool _raiseInterrupt/* = true*/)
+ 	{
+ 		if(!bittest(m_hcsr, HCSR_HEN))
+ 			return 0;
+@@ -191,7 +193,8 @@ namespace dsp56k
+ 		{
+ 			m_rx[m_rxCount++] = _fromPeer;
+ 			updateStatus();
+-			injectReceiveInterrupt();
++			if(_raiseInterrupt)
++				injectReceiveInterrupt();
+ 		}
+ 
+ 		return out;
+diff --git a/source/dsp56kEmu/shi.h b/source/dsp56kEmu/shi.h
+index 57840b4..ad06fdf 100644
+--- a/source/dsp56kEmu/shi.h
++++ b/source/dsp56kEmu/shi.h
+@@ -85,7 +85,7 @@ namespace dsp56k
+ 		 * whatever the DSP left in HTX. Returns that word, or the previous one if the DSP has not
+ 		 * written a new one, which also raises the transmit underrun flag as the hardware does.
+ 		 */
+-		TWord exchange(TWord _fromPeer);
++		TWord exchange(TWord _fromPeer, bool _raiseInterrupt = true);
+ 
+ 		// true if the DSP has put a fresh word in HTX that no transfer has taken yet
+ 		bool hasTxData() const						{ return !bittest(m_hcsr, HCSR_HTDE); }
+@@ -96,6 +96,14 @@ namespace dsp56k
+ 
+ 		void setCallbackTx(CallbackTx&& _cb)		{ m_callbackTx = std::move(_cb); }
+ 
++		// Called when the DSP reads HCSR while the receive FIFO is empty: a peer that runs alongside the
++		// DSP (a host CPU on the board) can call exchange() from it. Firmware that polls HRNE for the next
++		// word inside a long interrupt, where peripherals do not run, gets its word this way. Pass
++		// _raiseInterrupt = false to exchange() from here: the firmware takes the word by polling, and the
++		// chip's request line, which is a level, drops again before the firmware could take an interrupt.
++		using CallbackPoll = std::function<void()>;
++		void setCallbackPoll(CallbackPoll&& _cb)	{ m_callbackPoll = std::move(_cb); }
++
+ 		static void setSymbols(class Disassembler& _disasm);
+ 
+ 	private:
+@@ -115,5 +123,6 @@ namespace dsp56k
+ 		uint32_t m_rxCount = 0;
+ 
+ 		CallbackTx m_callbackTx;
++		CallbackPoll m_callbackPoll;
+ 	};
+ }

@@ -1,0 +1,61 @@
+name: Release
+
+# Runs when a version tag (v1.2.3) is pushed. It checks the tag against the project version and the changelog,
+# builds every platform and creates a DRAFT release. Nothing is public until the draft is published by hand.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Check version and notes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag, project version and changelog must agree
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! grep -q "^project(EchoDock VERSION $version " plugin/CMakeLists.txt; then
+            echo "::error::plugin/CMakeLists.txt does not say VERSION $version"
+            exit 1
+          fi
+          plugin/release-notes.sh "$version" > /dev/null
+
+      - name: No firmware may ever be in a release
+        run: |
+          if git ls-files | grep -i -E '\.(bin|rom|hex|p24|asm|wav|syx)$'; then
+            echo "::error::firmware-like files are tracked (listed above)"
+            exit 1
+          fi
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build.yml
+
+  draft:
+    name: Draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cd dist
+          for f in EchoDock-*.zip; do mv "$f" "EchoDock-$version-${f#EchoDock-}"; done
+          cd ..
+          plugin/release-notes.sh "$version" > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Echo Dock $version" --notes-file notes.md dist/*.zip
