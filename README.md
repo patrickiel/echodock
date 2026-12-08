@@ -4,7 +4,7 @@ A VST3 / Audio Unit / standalone plugin that runs the DSP program of a ToneCore 
 
 You supply the firmware, read from your own module's flash chip. The plugin contains none.
 
-<p><img src="docs/echodock.png" alt="The Echo Dock face" width="50%"></p>
+https://github.com/user-attachments/assets/021b75f3-7d8d-4067-845c-7f01ab3f900c
 
 ## Requirements
 
