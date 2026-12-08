@@ -55,7 +55,7 @@ The module's own:
 - **Mix**, **Repeat**, **Time**, **Mod**. Mix is equal echo and dry at the middle; above that the dry fades out, until only echo remains.
 - **Function**: Normal, Tap 8th triplet, Tap dotted 8th, Slap, Swell, Sweep, Ducking, Multi 1, Multi 2, Ping Pong, Reverse.
 - **Model** (Tape, Digital, Analog) and **Trails** switches.
-- **Footswitch** turns the effect on and off (ring lit when on). In bypass the dry signal always passes.
+- **Footswitch** turns the effect on and off (lit when on). In bypass the dry signal always passes.
 - **TAP** sets the tempo: two taps set it, further taps within 3 s are averaged in. Turning Time takes over again. The delay time shows under Time, marked *(tap)* when tapped.
 - Knobs: drag up/down, Shift for fine control, double-click for the middle.
 
