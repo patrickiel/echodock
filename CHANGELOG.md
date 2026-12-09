@@ -3,10 +3,11 @@
 What changed for people who use Echo Dock, newest first. Each release has one section, `## <version> (<date>)`;
 its text becomes the release notes.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-09)
 
 - Tape sounds like a real module's: thinner repeats with less of their highs cut, and a deep, slow wow that sets the echo on one side and every few seconds may throw it to the other with a pitch swoop. Measured from a recording of a real module.
 - Mod goes deeper on Digital (chorus) and Analog (vibrato), after a real module's owner found it far too shallow.
+- Projects saved with 0.1.0 open as before, with the same knob settings, but Tape, Digital and Analog sound different, so check the Mod and Repeat knobs in them.
 
 ## 0.1.0 (2026-12-08)
 
