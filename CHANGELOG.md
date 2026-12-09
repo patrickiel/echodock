@@ -3,6 +3,11 @@
 What changed for people who use Echo Dock, newest first. Each release has one section, `## <version> (<date>)`;
 its text becomes the release notes.
 
+## 0.2.0 (unreleased)
+
+- Tape sounds like a real module's: thinner repeats with less of their highs cut, and a deep, slow wow that sets the echo on one side and every few seconds may throw it to the other with a pitch swoop. Measured from a recording of a real module.
+- Mod goes deeper on Digital (chorus) and Analog (vibrato), after a real module's owner found it far too shallow.
+
 ## 0.1.0 (2026-12-08)
 
 - First release: the ToneCore Echo Park module's DSP program as a VST3, an Audio Unit (macOS) and a standalone app, with the module's controls: Mix, Repeat, Time and Mod, the function knob, the Tape / Digital / Analog switch, Trails, tap tempo and the footswitch.

@@ -6,7 +6,8 @@
 // footswitch) into the X-memory values the DSP program runs with.
 //
 // Everything here is designed, not read from the original: the DSP's parameters and their units were measured
-// (dumps/NOTES.md), the ranges come from the owner's manual, the curves and the model settings are tuned by ear.
+// (dumps/NOTES.md), the ranges come from the owner's manual, Tape's filters and wow were measured from a recording of
+// a real module, the curves and the other model settings are tuned by ear.
 
 #include <array>
 #include <cstdint>

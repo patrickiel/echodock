@@ -81,13 +81,19 @@ address, the DSP glides the odd one toward it every sample (coefficient in brack
 | $40 → $41 | $400000 | **wet level** | ×4f relative to the delay input ($400000 → echo = 2 × input × X:$42) |
 | $42 → $43 | $7FFFFF | gain into the delay line | f |
 | $0D | $1258 | rate of LFO 1 (quadrature sine, Y:$4..$7) | rad/sample = f: $1258 → 3.48 Hz |
-| $36 | 0 | **mod depth**: LFO 1 moves the delay time | samples × 32, delay only gets shorter: swing = X:$36 / 32 samples |
+| $36 | 0 | **mod depth**: LFO 1 moves the delay time | samples × 32, delay only gets shorter: swing = X:$36 / 32 samples. The two sides move in opposite directions (below) |
 | $37 / $39 | 0 | random wander depths (two sample-and-hold generators, Y:$1D/$1F) | samples × 32. Tape wow/flutter |
 | $38 / $3A | $32DC | hold time of each random generator | samples ($32DC = 13 020 = 0.33 s) |
-| $3B | $7F96BF | smoothing of the delay-time modulation (two one-pole stages) | f near 1 |
+| $3B | $7F96BF | smoothing of the delay-time modulation, one one-pole per side (τ ≈ 8 ms) | f near 1 |
 | $07 | 0 | bit 0: input stage at P:$432 (envelope/gain, constants X:$66–$6B) on L+R *(code; role unclear)* | |
 | $09 | 8 | written to port D (4 outputs) every sample: LED and/or relay *(code)* | bits 0–3 |
 | $64 | – | *read back by the module*: $7FFFFF when port C pin 7 is high and pin 8 low (a dock switch?) | |
+
+The delay-time modulation (P:$3D5) adds m = X:$36 × (sin/2 + 1/2) + X:$37 × |r1| + X:$39 × |r2| (r1, r2 the random
+generators). With two rings (bit 9) the left side's delay is shortened by m and the right side's by
+X:$36 + X:$37 + X:$39 − m, each through its own one-pole (Y:$21, Y:$3C; P:$3F5): the two sides move in opposite
+directions, and their delays differ by 2m − (X:$36 + X:$37 + X:$39). Measured: a 440 Hz sine with a 1 Hz LFO comes out
+sharp on the left while flat on the right. With one ring only the left side's m is used.
 
 ### Mode word X:$4A (r7), set by the module
 | bit | block | parameters | measured |
@@ -158,10 +164,10 @@ What it does in place of the LPC935, all designed:
 | control | X memory |
 |---|---|
 | Time | $3C: log curve 53 ms .. 2.235 s (Slap 10 .. 150 ms); tap × subdivision, clamped to the manual's ranges and to the ring |
-| Repeat | $11: g = 1 - (1 - k)^1.6, ×1.06 for Tape and Analog |
+| Repeat | $11: g = 1 - (1 - k)^1.6, ×1.10 for Tape and ×1.06 for Analog (0.3 dB above their loop's smallest loss) |
 | Mix | a crossfade: $40 echo = min(1, 2k)^1.6 × input, $3E dry = min(1, 2(1 - k))^1.6 (full in bypass). Equal at the middle, echo only at the maximum |
-| Mod | Digital: chorus, LFO 0.6 Hz, up to 2 ms. Analog: vibrato, 4.5 Hz, up to 0.55 ms. Tape: random wow (1.2 ms, 0.3 s holds) and flutter (0.25 ms, 70 ms holds), and a 5.5 Hz LFO (0.08 ms) |
-| Tape | bits 2, 3, A: three one-poles at 0.6, a 40 Hz high-pass, saturation drive 0.75 |
+| Mod | Digital: chorus, LFO 0.6 Hz, up to 6 ms. Analog: vibrato, 4.5 Hz, up to 1.5 ms. Tape: random wow (13 ms, 5.8 s holds, measured) and flutter (0.25 ms, 70 ms holds), and a 5.5 Hz LFO (0.08 ms). Linear in the knob |
+| Tape | bits 2, 3, A: three one-poles at 0.5, a 100 Hz high-pass (Q 0.5), saturation drive 0.75 (the filters measured) |
 | Analog | bits 3, A: 2.6 kHz low-pass (Q 0.65), saturation drive 1.3 |
 | Digital | no tone blocks |
 | Sweep | 250 Hz .. 2.5 kHz, Q 1, LFO 2 at 0.25 Hz |
@@ -202,8 +208,33 @@ plugin's takes more than 0.5 ms across every function and model change.
 For a mono output the plugin sums L and R, and the controller halves the dry level ($3E = $400000) and, except in
 Multi and Ping Pong (whose echoes come on one side at a time), the wet level, so that every echo keeps its level.
 
+## A real module: one recording (Dec 2026)
+A real module's owner recorded a comparison: clean guitar, then Echo Dock 0.1.0, then the module, both Tape, Normal,
+stereo in and out through the same rig (a 160 kb/s AAC stream; knob positions unknown, the delay about 490 ms in
+both). By ear: the module's echoes are thin where Echo Dock's are bassy, and in the module the echo "flips from one
+side to the other and sort of cuts out".
+
+- **Left against right.** In the module's part the two sides hardly correlate (mid and side as loud; in Echo Dock's
+  the side is 5–10 dB down). The time offset between the sides (GCC-PHAT over 0.1 s windows) holds still for a while,
+  then jumps: +4.4, −2.8, +7.8, −5.7, +7.0, +12.0, +5.2, −11.3, +6.3 ms, each held to ±0.15 ms, a jump every
+  5.80–5.82 s (82.86, 88.68, 94.46 … 117.65 s), and twice the offset on the second repeat. That is the random wow
+  generator with a hold of ~227 000 samples and a depth of ~13 ms (the offsets are uniform in ±depth; the largest of
+  ten is 12 ms). At the 117.65 s jump the echo makes a falling chirp on the right and a dark gap on the left: a step
+  of ~6 ms per side through the default one-pole (X:$3B, τ ≈ 8 ms): the module seems to leave it as it is. Echo Dock
+  0.1.0 had ±1.5 ms, new every few hundred ms, which fits its Mod near the maximum. What is left within a hold fits
+  the flutter at ~0.25 ms; the sine LFO is not seen.
+- **The loop's tone.** After the guitar stops, each repeat is the one before through the loop, so the transfer from
+  x(t) to x(t + T) per side (T = 485.71 ms left, 479.46 ms right; bins near the 60 Hz hum and below 0.5 coherence
+  left out) is the loop's filter, whatever the guitar and the rig. Against 600–1000 Hz: 125–200 Hz −2.5, 260 Hz −1.9,
+  330 Hz −1.1, 420 Hz −0.5; 1.75 kHz −1.3, 2.2 kHz −2.5, 2.8 kHz −4.1, 3.5 kHz −5.2 dB. Three one-poles at 0.5
+  ($400000) with a 100 Hz high-pass (Q 0.5) fit within 0.44 dB (or a 160 Hz first-order one, 0.42 dB); Echo Dock 0.1.0's
+  0.6 and 40 Hz were 1.39 dB off. The same method on Echo Dock's own tail gives its flat bass back.
+- **The Mod knob's curve, its range on Digital and Analog** (the owner: "super weak, not nearly as deep"), Repeat and
+  Mix are not in the recording. The deeper Digital and Analog settings are guesses.
+
 ## Open questions
 - The original's knob curves and per-model settings: only a SHI bus log of a real module (or a read of the
-  LPC935) can give them.
+  LPC935) can give them. A recording of a real module with known knob positions can give the model settings, as
+  above for Tape.
 - What X:$09 drives on the dock (port D, bits 0–3; default 8).
 - The X:$07 input stage (an envelope-controlled gain on L+R; off by default).

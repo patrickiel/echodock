@@ -153,9 +153,10 @@ namespace ep
 	double Controller::repeatGain(const float _knob, const Model _m)
 	{
 		// one repeat at the minimum, endless at the maximum. Tape and Analog lose highs (and Tape lows) on every
-		// pass, so they get a little more than unity there; their saturation keeps it from growing without end
+		// pass, so they get a little more than unity there, about 0.3 dB above what their loop loses where it loses
+		// least (Tape 0.48 dB at 600 Hz); their saturation keeps it from growing without end
 		const double g = 1.0 - std::pow(1.0 - std::clamp(_knob, 0.0f, 1.0f), 1.6);
-		return g * (_m == Model::Digital ? 1.0 : 1.06);
+		return g * (_m == Model::Tape ? 1.10 : _m == Model::Analog ? 1.06 : 1.0);
 	}
 
 	void Controller::setPanel(const Panel& _panel)
@@ -258,30 +259,34 @@ namespace ep
 		switch (p.model)
 		{
 		case Model::Tape:
-			// highs fade with every repeat, a little low end goes too; mild saturation; wow and flutter
+			// measured from a recording of a real module (dumps/NOTES.md, "A real module"): every repeat loses highs
+			// and some lows; mild saturation. Wow: a random delay offset held for 5.8 s, up to 13 ms. The program
+			// moves the two sides in opposite directions, so the echo sits on one side and may jump to the other at
+			// each new value, with a quick pitch swoop. Flutter: small, fast random steps
 			mode |= BLowpass | BBiquad | BSaturate;
-			t[XLp1] = t[XLp2] = t[XLp3] = frac(0.6);
-			highpass(t, 40.0, 0.6);
+			t[XLp1] = t[XLp2] = t[XLp3] = frac(0.5);
+			highpass(t, 100.0, 0.5);
 			saturate(t, 0.75);
 			t[XLfo1Rate] = lfoRate(5.5);
 			t[XModDepth] = samples32(0.08 * k);
-			t[XWowDepth] = samples32(1.2 * k);
-			t[XWowHold] = static_cast<int32_t>(0.3 * Fs);
+			t[XWowDepth] = samples32(13.0 * k);
+			t[XWowHold] = static_cast<int32_t>(5.8 * Fs);
 			t[XFlutDepth] = samples32(0.25 * k);
 			t[XFlutHold] = static_cast<int32_t>(0.07 * Fs);
 			break;
 		case Model::Analog:
-			// a darker, distorted bucket brigade: low-pass and saturation in the loop; vibrato
+			// a darker, distorted bucket brigade: low-pass and saturation in the loop; vibrato. Not measured: deeper
+			// after a real module's owner found it far too shallow
 			mode |= BBiquad | BSaturate;
 			lowpass(t, 2600.0, 0.65);
 			saturate(t, 1.3);
 			t[XLfo1Rate] = lfoRate(4.5);
-			t[XModDepth] = samples32(0.55 * k);
+			t[XModDepth] = samples32(1.5 * k);
 			break;
 		case Model::Digital:
-			// clean; chorus
+			// clean; chorus. Not measured: deeper after a real module's owner found it far too shallow
 			t[XLfo1Rate] = lfoRate(0.6);
-			t[XModDepth] = samples32(2.0 * k);
+			t[XModDepth] = samples32(6.0 * k);
 			break;
 		}
 
