@@ -33,7 +33,7 @@ target_include_directories(epcore PUBLIC ${CORE_DIR} PRIVATE ${DSP56300_DIR}/sou
 target_link_libraries(epcore PUBLIC dsp56kEmu)
 
 juce_add_plugin(EchoDock
-	COMPANY_NAME "Echo Dock Project"
+	COMPANY_NAME "patrickiel"
 	PLUGIN_MANUFACTURER_CODE Ecdk
 	PLUGIN_CODE Ecd1
 	PRODUCT_NAME "Echo Dock"
