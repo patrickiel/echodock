@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.22)
 # set before project(): without it a macOS build only starts on the macOS version it was built on
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest macOS the binaries run on")
 
-project(EchoDock VERSION 0.2.0 LANGUAGES C CXX)
+project(EchoDock VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
