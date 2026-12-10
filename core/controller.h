@@ -6,8 +6,8 @@
 // footswitch) into the X-memory values the DSP program runs with.
 //
 // Everything here is designed, not read from the original: the DSP's parameters and their units were measured
-// (dumps/NOTES.md), the ranges come from the owner's manual, Tape's filters and wow were measured from a recording of
-// a real module, the curves and the other model settings are tuned by ear.
+// (dumps/NOTES.md), the ranges come from the owner's manual, the Mod knob's modulation, Sweep, Mix and Tape's and
+// Analog's filters were measured from recordings of a real module, the rest is tuned by ear.
 
 #include <array>
 #include <cstdint>
@@ -24,7 +24,7 @@ namespace ep
 
 	struct Panel
 	{
-		float mix = 0.4f, repeat = 0.35f, time = 0.45f, mod = 0.0f;	// 0..1
+		float mix = 0.5f, repeat = 0.35f, time = 0.45f, mod = 0.0f;	// 0..1
 		Function function = Function::Normal;
 		Model model = Model::Digital;
 		bool trails = false;
@@ -66,8 +66,8 @@ namespace ep
 
 		// the curves, for tests and for the UI
 		static double knobTimeMs(float _knob, Function _f);
-		// Mix crossfades: up to the middle the echo comes up under the full dry signal, past it the dry signal fades
-		// out under the full echo, and at the maximum only the echo is left
+		// Mix: the echo comes up as the square of the knob (a quarter at the middle), the dry signal stays at full up
+		// to the middle and fades out past it, and at the maximum only the echo is left
 		static double mixGain(float _knob);					// first echo against the input
 		static double dryGain(float _knob);					// dry signal against the input
 		static double repeatGain(float _knob, Model _m);	// each repeat against the one before

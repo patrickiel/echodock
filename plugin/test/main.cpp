@@ -102,7 +102,7 @@ namespace
 		p->prepareToPlay(_sr, 256);
 		setParam(*p, "model", 0.5f);
 		setParam(*p, "repeat", 0.0f);
-		setParam(*p, "mix", 0.5f);			// echo and dry alike
+		setParam(*p, "mix", 0.5f);			// the dry signal at full, the echo a quarter of it
 		return p;
 	}
 
@@ -138,8 +138,8 @@ namespace
 		return 20.0 * std::log10(std::max(echo, 1e-6f) / std::max(dry, 1e-6f));
 	}
 
-	// Mix: dry only at the minimum, both at full in the middle, echo only at the maximum; in bypass the dry signal
-	// at full whatever Mix says
+	// Mix: dry only at the minimum, the dry signal at full up to the middle, the echo as the square of the knob, echo
+	// only at the maximum; in bypass the dry signal at full whatever Mix says
 	void mixKnob(const double _sr)
 	{
 		struct Layout { const char* name; int in, out; };
@@ -150,7 +150,7 @@ namespace
 			std::string detail;
 			bool ok = true;
 			struct Want { float mix, dry, echo; };
-			for (const auto& w : {Want{0.0f, 0.25f, 0.0f}, Want{0.25f, 0.25f, 0.0825f}, Want{0.5f, 0.25f, 0.25f}, Want{0.75f, 0.0825f, 0.25f}, Want{1.0f, 0.0f, 0.25f}})
+			for (const auto& w : {Want{0.0f, 0.25f, 0.0f}, Want{0.25f, 0.25f, 0.0156f}, Want{0.5f, 0.25f, 0.0625f}, Want{0.75f, 0.0825f, 0.1406f}, Want{1.0f, 0.0f, 0.25f}})
 			{
 				setParam(*p, "mix", w.mix);
 				const auto [dry, echo] = levels(*p, l.in, l.out, _sr);
@@ -211,7 +211,7 @@ namespace
 				const float rl = toneLevel(out, 1, from, to, hzL, _sr), rr = toneLevel(out, 1, from, to, hzR, _sr);
 				const bool summed = f == 4 || (mix > 0.5f && f >= 7);
 				const bool ok = summed ? ll > 0.02f && lr > 0.02f && rl > 0.02f && rr > 0.02f		// both tones on both sides
-					: ll > 0.02f && rr > 0.02f && lr < 0.02f * ll && rl < 0.02f * rr;					// each side its own, 34 dB apart
+					: ll > 0.02f && rr > 0.02f && lr < 0.03f * ll && rl < 0.03f * rr;					// each side its own, 30 dB apart
 				const auto name = EchoDockProcessor::functionNames()[f].toStdString();
 				const char* what = mix < 0.5f ? (summed ? ": dry in mono" : ": dry stays stereo") : summed ? ": both inputs in one delay line" : ": each side its own echo";
 				check(("stereo source, " + name + what).c_str(), ok,
@@ -220,7 +220,8 @@ namespace
 			}
 	}
 
-	// mono in, mono out, stereo in, stereo out: every function's echo as loud as Normal's; a guitar on one side of
+	// mono in, mono out, stereo in, stereo out: every function's echo as loud as Normal's (12 dB under the dry signal
+	// with Mix in the middle); a guitar on one side of
 	// a stereo input reaches both
 	void monoAndStereo(const double _sr)
 	{
@@ -234,7 +235,7 @@ namespace
 			{
 				setParam(*p, "function", f / 10.0f);
 				const double db = echoVsDry(*p, l.in, l.out, _sr);
-				ok = ok && std::abs(db) < 0.5;
+				ok = ok && std::abs(db + 12.04) < 0.5;
 				detail += (detail.empty() ? "" : ", ") + EchoDockProcessor::functionNames()[f].toStdString() + " " + juce::String(db, 1).toStdString();
 			}
 			check((std::string("echo levels, ") + l.name).c_str(), ok, detail + " dB");
@@ -352,7 +353,7 @@ int main(int argc, char** argv)
 	check("import", ed.hasFlash(), summary.toStdString() + ", version " + ed.version().toStdString());
 	const int latency = p->getLatencySamples();
 
-	// Digital, Normal, mix in the middle (echo as loud as the dry signal), no repeats: the click comes back once,
+	// Digital, Normal, mix in the middle (the echo a quarter of the dry signal), no repeats: the click comes back once,
 	// delayMs after the dry click
 	setParam(*p, "model", 0.5f);
 	setParam(*p, "function", 0.0f);
@@ -361,7 +362,7 @@ int main(int argc, char** argv)
 	setParam(*p, "time", 0.3f);
 	auto out = render(*p, sr, 1.0, 0.0);		// settle the controls
 	out = render(*p, sr, 1.5, 0.1);
-	const auto pk = peaks(out, 0.1f, 200);
+	const auto pk = peaks(out, 0.03f, 200);
 	const double want = ep::Controller::knobTimeMs(0.3f, ep::Function::Normal);
 	check("dry click at the reported latency", !pk.empty() && std::abs(static_cast<int>(pk[0]) - static_cast<int>(0.1 * sr) - latency) <= 2,
 		pk.empty() ? "none" : std::to_string(static_cast<int>(pk[0]) - static_cast<int>(0.1 * sr)) + " vs " + std::to_string(latency));

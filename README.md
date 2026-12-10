@@ -75,7 +75,7 @@ A mono input feeds both sides. So does a stereo input with one side silent (belo
 ## Limits
 
 - The module has two programs. Echo Dock runs the **DSP program** from the flash. The **controller program**, in the module's P89LPC935 microcontroller, hasn't been read, so Echo Dock has its own (`core/controller.cpp`).
-- Parameter units were measured on the emulated DSP (`dumps/NOTES.md`); ranges come from the owner's manual (Time 53 ms–2.235 s, tap up to 2.5 s, Slap 10–150 ms). Tape's filters and wow were measured from a recording of a real module. The knob curves and the Digital/Analog settings are tuned by ear and won't match a real module exactly. A log of the SHI bus between a real module and its dock would settle them.
+- Parameter units were measured on the emulated DSP (`dumps/NOTES.md`); ranges come from the owner's manual (Time 53 ms–2.235 s, tap up to 2.5 s, Slap 10–150 ms). The Mod knob on all three models, the Sweep function, the Mix knob's echo level and Tape's and Analog's filters were measured from recordings of a real module, at the knob positions recorded. The rest (the other functions' settings, the curves between the measured points, the saturation) is tuned by ear and won't match a real module exactly. A log of the SHI bus between a real module and its dock would settle them.
 - Latency is reported to the host.
 
 ## Building

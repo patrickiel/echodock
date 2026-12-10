@@ -84,7 +84,7 @@ def main():
     t = [(i / RATE * 1000) for i, _ in p]
     check("time knob 0.5", len(t) >= 2 and abs(t[0] - want) < 1.0, f"first echo {t[:1]} ms, want {want:.1f}; {info}")
     if len(p) >= 2:
-        check("mix 0.5: first echo as loud as the input", abs(p[0][1] - 0.5) < 0.02, f"{p[0][1]:.3f} for 0.5")
+        check("mix 0.5: first echo a quarter of the input", abs(p[0][1] - 0.125) < 0.005, f"{p[0][1]:.3f} for 0.5")
         g = 1 - (1 - 0.5) ** 1.6
         check("repeat 0.5", abs(p[1][1] / p[0][1] - g) < 0.02, f"ratio {p[1][1] / p[0][1]:.3f}, want {g:.3f}")
         check("stereo: both sides alike", abs(peaks(R, 0.01)[1][1] - p[0][1]) < 0.01)
@@ -117,7 +117,7 @@ def main():
 
     # endless repeats stay bounded
     for m in MODELS:
-        L, R, info = render(image, model=m, time=0.2, mix=0.5, repeat=1.0, signal="pluck", seconds=6.0)
+        L, R, info = render(image, model=m, time=0.2, mix=1.0, repeat=1.0, signal="pluck", seconds=6.0)
         n = len(L)
         a, b = rms(L[n // 2:3 * n // 4]), rms(L[3 * n // 4:])
         check(f"{m}: repeat max keeps going, bounded", b > 0.01 and max(abs(v) for v in L) < 0.99, f"rms {a:.3f} then {b:.3f}")

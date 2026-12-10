@@ -7,15 +7,19 @@
 //        sweep|ducking|multi1|multi2|pingpong|reverse] [--mix v] [--repeat v] [--time v] [--mod v] [--trails]
 //        [--tap seconds ...] [--off seconds] [--on seconds] [--switch seconds function|model ...]
 //        [--in file.wav | --signal impulse|pluck|noise|sine[:hz]|silence] [--seconds s] [--mono]
+//        [--set addr=value ...]
 //
 // file.wav must be at 39 060 Hz. Knob values are 0..1. --tap / --off / --on happen at that time in the output, and so
 // does --switch: the function knob or the model switch turned to that position. The sine is 440 Hz unless given.
+// --set writes a word into the DSP's X memory (both in hex) after the controller's first update, over what the
+// controller wrote there: for trying a setting. It holds as long as the controller's own value does not change.
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "controller.h"
@@ -50,6 +54,7 @@ int main(int argc, char** argv)
 	double seconds = 4.0;
 	bool stereo = true;
 	std::vector<Event> events;
+	std::vector<std::pair<uint32_t, uint32_t>> pokes;
 	const char* functions[] = {"normal", "triplet", "dotted", "slap", "swell", "sweep", "ducking", "multi1", "multi2", "pingpong", "reverse"};
 	const char* models[] = {"tape", "digital", "analog"};
 	for (int i = 2; i < argc; ++i)
@@ -67,6 +72,14 @@ int main(int argc, char** argv)
 		else if (a == "--mod") panel.mod = num();
 		else if (a == "--trails") panel.trails = true;
 		else if (a == "--mono") stereo = false;
+		else if (a == "--set")
+		{
+			const auto v = next();
+			const auto eq = v.find('=');
+			if (eq == std::string::npos) return usage();
+			pokes.emplace_back(static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 16)),
+				static_cast<uint32_t>(std::strtoul(v.c_str() + eq + 1, nullptr, 16)) & 0xffffff);
+		}
 		else if (a == "--tap") events.push_back({num(), 0});
 		else if (a == "--off") events.push_back({num(), 1});
 		else if (a == "--on") events.push_back({num(), 2});
@@ -127,6 +140,8 @@ int main(int argc, char** argv)
 	ep::Controller ctl(stereo);
 	ctl.setPanel(panel);
 	ctl.update(dock);
+	for (const auto& [addr, value] : pokes)
+		dock.write(addr, value);
 	std::vector<float> settle(2 * 256, 0.0f), sink(2 * 256);
 	for (int i = 0; i < 4; ++i)
 		dock.process(settle.data(), sink.data(), 256);

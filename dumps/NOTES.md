@@ -84,7 +84,7 @@ address, the DSP glides the odd one toward it every sample (coefficient in brack
 | $36 | 0 | **mod depth**: LFO 1 moves the delay time | samples × 32, delay only gets shorter: swing = X:$36 / 32 samples. The two sides move in opposite directions (below) |
 | $37 / $39 | 0 | random wander depths (two sample-and-hold generators, Y:$1D/$1F) | samples × 32. Tape wow/flutter |
 | $38 / $3A | $32DC | hold time of each random generator | samples ($32DC = 13 020 = 0.33 s) |
-| $3B | $7F96BF | smoothing of the delay-time modulation, one one-pole per side (τ ≈ 8 ms) | f near 1 |
+| $3B | $7F96BF | smoothing of the delay-time modulation, one one-pole per side (τ ≈ 8 ms). The right side's steps round to whole units (1/32 sample): slow settings make it a slew limiter with a dead band (the nine takes, below) | f near 1 |
 | $07 | 0 | bit 0: input stage at P:$432 (envelope/gain, constants X:$66–$6B) on L+R *(code; role unclear)* | |
 | $09 | 8 | written to port D (4 outputs) every sample: LED and/or relay *(code)* | bits 0–3 |
 | $64 | – | *read back by the module*: $7FFFFF when port C pin 7 is high and pin 8 low (a dock switch?) | |
@@ -109,7 +109,7 @@ sharp on the left while flat on the right. With one ring only the left side's m 
 | 8 | **Ducking**: envelope (coef X:$23 = $7F96C0) vs threshold, gain = 1 − d + d·g | X:$24 threshold, X:$26 depth d, X:$5E recovery step; g decays × $7FFB53 per sample above the threshold | $26 = $7FFFFF: −10.6 dB after 0.15 s of a 0.2 sine |
 | 9 | stereo: two half-length rings, true stereo input. Set by the DSP itself from port C pins 9/7, only when bits 4–6 are clear | | |
 | A | **saturation** in the loop: x·k − x·\|x·k\| style soft clip | X:$59 drive, X:$5A extra shift (×2ⁿ), X:$5B output level | $59 = $7FFFFF, $5A = 2: 3rd harmonic −11 dB |
-| B | 2-pole low-pass on the wet output | X:$5C coefficient | $400000: −8 dB at 8 kHz |
+| B | 2-pole low-pass on the wet output (two one-poles, y = (1 − c) x + c y) | X:$5C coefficient c | $400000 (0.5): −5 dB at 4 kHz, −11 dB at 8 kHz; $28F5C3 (0.32): −2 and −6 dB (measured through Tape's Sweep) |
 | C | **amplitude LFO** on the delay input (triangle) | X:$44 → $45 rate: period = 2²⁴ / X:$44 samples; X:$60 depth, X:$61 centre: gain = X:$61 + X:$60 × tri | |
 
 How this lines up with the pedal's controls (models Tape / Digital / Analog; Slap, Multi 1/2, Ping Pong,
@@ -164,13 +164,13 @@ What it does in place of the LPC935, all designed:
 | control | X memory |
 |---|---|
 | Time | $3C: log curve 53 ms .. 2.235 s (Slap 10 .. 150 ms); tap × subdivision, clamped to the manual's ranges and to the ring |
-| Repeat | $11: g = 1 - (1 - k)^1.6, ×1.10 for Tape and ×1.06 for Analog (0.3 dB above their loop's smallest loss) |
-| Mix | a crossfade: $40 echo = min(1, 2k)^1.6 × input, $3E dry = min(1, 2(1 - k))^1.6 (full in bypass). Equal at the middle, echo only at the maximum |
-| Mod | Digital: chorus, LFO 0.6 Hz, up to 6 ms. Analog: vibrato, 4.5 Hz, up to 1.5 ms. Tape: random wow (13 ms, 5.8 s holds, measured) and flutter (0.25 ms, 70 ms holds), and a 5.5 Hz LFO (0.08 ms). Linear in the knob |
-| Tape | bits 2, 3, A: three one-poles at 0.5, a 100 Hz high-pass (Q 0.5), saturation drive 0.75 (the filters measured) |
-| Analog | bits 3, A: 2.6 kHz low-pass (Q 0.65), saturation drive 1.3 |
+| Repeat | $11: g = 1 - (1 - k)^1.6, ×1.10 for Tape and ×1.06 for Analog (0.3 dB above their loop's smallest loss). Fits a real module at the middle, as far as its Sweep can tell (below) |
+| Mix | $40 echo = k² × input (measured at the middle), $3E dry = min(1, 2(1 - k))^1.6 (full in bypass): the dry signal at full up to the middle, echo only at the maximum |
+| Mod (measured) | depth d, then through the one-pole $3B. Digital: chorus, 0.571 Hz, d = 28.9 ms × k^4.35, τ 179 ms. Analog: vibrato, 4.13 Hz, d = 7.35 ms × k^2.7, τ 51 ms. Tape: random wow (1.25 + 14 k^2.9 ms, 5.8 s holds), τ 8 ms (the program's own); flutter (0.1 + 0.15 k ms, 70 ms holds) and a 5.5 Hz LFO (0.08 k ms) not measured. All of it scaled down to fit the shortest head less 2 ms |
+| Tape | bits 2, 3, A, B: three one-poles at 0.5, a 120 Hz high-pass (Q 0.5), the output low-pass at 0.32, saturation drive 0.75 (the filters measured) |
+| Analog | bits 2, 3, A: 2.4 kHz low-pass (Q 0.7) and three one-poles at 0.45 (measured through Sweep), saturation drive 1.3 |
 | Digital | no tone blocks |
-| Sweep | 250 Hz .. 2.5 kHz, Q 1, LFO 2 at 0.25 Hz |
+| Sweep (measured) | LFO 2, $10 low end, $0F range, $15 damping, $5D level × 4. Tape: 0.31 Hz, 125 Hz, 0.45, 0.18, 2.4. Digital: 0.376 Hz, 80 Hz, 0.65, 0.45, 1.0. Analog: 0.376 Hz, 80 Hz, 0.43, 0.27, 1.4. The echo ($40) twice as high as in the other functions |
 | Ducking | threshold 0.02, depth 0.85, recovery 0.35 s |
 | Bypass | $42 (input to the delay) to 0; without trails also $40 and $11, and the ring is cleared on engaging |
 
@@ -230,11 +230,82 @@ side to the other and sort of cuts out".
   ($400000) with a 100 Hz high-pass (Q 0.5) fit within 0.44 dB (or a 160 Hz first-order one, 0.42 dB); Echo Dock 0.1.0's
   0.6 and 40 Hz were 1.39 dB off. The same method on Echo Dock's own tail gives its flat bass back.
 - **The Mod knob's curve, its range on Digital and Analog** (the owner: "super weak, not nearly as deep"), Repeat and
-  Mix are not in the recording. The deeper Digital and Analog settings are guesses.
+  Mix are not in the recording: see the takes below. The 13 ms and the 5.8 s held there (15.6 ms at the maximum);
+  the "flip" most likely was Sweep's filter and not the wow.
+
+## A real module: nine takes of the test signal (Dec 2026)
+The same owner played `tools/testsignal.py`'s signal through the module, stereo in and out, and recorded nine takes
+(48 kHz WAV): Tape with Mod at the maximum, the middle and the minimum; Digital and Analog at the maximum and the
+middle; Tape with Mod at the minimum and Repeat at the middle; the same with Mix at the middle. Otherwise Repeat at
+the minimum and Mix at the maximum. No photos came with them, so the positions are the take's names.
+
+Two things about the takes themselves:
+- **The DAW had shortened the signal** (it cut each part to 96/140 of its length, at the original speed): clicks
+  2.4 s apart, 30.86 s of noise, 11.66 s of sine. Each part correlates with the reference at 1:1, so the signal as
+  played was put together again from the reference, aligned on the dry signal in the Mix take.
+- **Every take has the Sweep filter in it**: a band-pass per side that moves opposite on the two sides. That is the
+  program's Sweep block (bit 1) and nothing else in it, so the function knob was on Sweep, not Normal as asked, or
+  the module is in Sweep whatever the knob says. Not confirmed with the owner yet. Most likely the first recording
+  was the same, and the "flip from side to side that sort of cuts out, like a 1 s LFO" is this filter, not the wow.
+  So everything below was measured through Sweep, and the levels of the other functions are still not known.
+
+How: each side's delay against the played noise from the envelope of the cross-correlation over 0.1 s windows (for
+fast modulation 20–40 ms windows with the delay's slope searched too); the filter from the output's spectrum, since
+the input is white. Then the emulated program was given settings until the same measurements on its output agreed.
+
+- **Mod, Digital**: the left side's delay is a sine at 0.571 Hz, 239.8–264.0 ms at the maximum; the right side a
+  trapezoid, 243.5–265.8 ms, with ramps of exactly 1/32 sample per sample and flat ends. At the middle the left
+  side moves by 1.3 ms and the right one not at all. The program does all of this by itself once the one-pole after
+  the modulation (X:$3B) is slow: the left side's target carries fraction bits, the right side's (the sum less
+  the left one's, P:$3FB) does not, so the right one-pole's step rounds to one unit or none, which makes it a slew
+  limiter with a dead band of 1 / (1 − c) units. With $3B = $7FFB50 (τ 179 ms) and X:$36 = 28.9 ms the emulated
+  ranges are 239.6–263.9 and 243.4–265.7 ms; 1.42 ms gives the middle. The delay time was 266.3 ms.
+- **Mod, Analog**: 4.13 Hz, left 260.3–264.9 ms and right 262.0–266.4 ms at the maximum, 0.86 ms on the left at
+  the middle. $3B = $7FEF74 (τ 51 ms) with 7.35 ms and 1.15 ms fits the left side within 0.2 ms; the right side
+  sits 0.7 ms later on the module than emulated, not understood.
+- **Mod, Tape**: wow holds of 5.80 s at every position. The two sides' delays add up to a constant, which gives the
+  depth (X:$36 + $37 + $39) without knowing the offsets: 15.6 ms at the maximum, 3.3 ms at the middle, 1.35 ms at
+  the minimum. A jump is over within 40 ms: the one-pole is at about its default.
+- **The Mod knob** is far from linear: Digital has 5 % of its depth at the middle, Analog 16 %, Tape 14 % above what
+  it has at the minimum. Power curves through those points; what is between them is not known, nor whether Digital
+  and Analog are at 0 at the minimum.
+- **Sweep**: the filter goes up and down every 1.329 s on Digital and Analog and every 1.613 s on Tape, whatever
+  Mod says. Its centre goes from 60–80 Hz to 5.4–6.7 kHz on Digital, 2.3–2.5 kHz on Analog and from 110–130 Hz
+  to 2.6 kHz on Tape (2 % and 98 % of the strongest band per 20 ms). One octave from the centre the level is 7 dB
+  down on Digital, 10 dB on Analog, 12.5 dB on Tape: Q 1.1, 1.9, 2.8. The centre is 6.7 dB above the input on
+  Digital, 7.2 dB on Analog, 11.4 dB on Tape (taking the dry signal in the Mix take as unity, which it is to
+  −0.57 dB if the rig was). The program's band-pass is unity at its centre (P:$2F9: 2d s / (s² + 2d s + 1)), so
+  that level is the echo level ($40) times the filter's ($5D × 4), and only $5D is in the loop.
+- **Analog's tone**: with the filter's centre at 0.5–2 kHz, two octaves above it the level is 35 dB down, against
+  13 dB on Digital: a low-pass of about four poles near 2.5 kHz. Tape's own filters fit as they were within 2 dB
+  above 180 Hz; below, the module has 2–4 dB less, so its high-pass went from 100 to 120 Hz.
+- **Tape's highs**: in third-octave bands, with the part coherent with the played signal taken out, the module's
+  echo has less than the three one-poles leave from 3 kHz up: 1.0 dB at 3.15 kHz, 1.8 at 4, 2.7 at 5, 4.1 at 6.3,
+  6.2 at 8 kHz, the same on takes 1, 2, 3 and 8. That is the shape of two more one-poles, which the program has on
+  the echo output (bit B, X:$5C): 0.32 fits within 0.6 dB from 1 to 8 kHz. The takes cannot tell a filter on the
+  output from one in the loop (at Repeat's middle the later repeats add next to nothing up there), so that it is
+  bit B is a guess from the shape. Above 8 kHz the module still has less (1.5 dB at 10 kHz, 5 dB at 16 kHz, where
+  the echo is 45–60 dB under the input).
+- **Mix**: at the middle the echo is 11.5 dB below what it is at the maximum (0.266: the square of the knob gives
+  0.25), and the dry signal 0.57 dB under the signal sent. At the maximum no dry signal up to 4 kHz (the 31 dB left
+  over is the measurement's floor: the emulation, where it is 0, shows the same). Above 5 kHz, where the echo is
+  lower and that floor with it, the takes have a part that follows the played signal, flat at 39 dB under it, which
+  the emulation has not: a little dry signal through the module or through the rig, not known which.
+- **Repeat** at the middle raises the noise's echo level by 0.9 dB over one repeat. That fixes the product of the
+  repeat gain and the filter's level in the loop at about 1.7, not either of them: with the curve as it was (0.74
+  for Tape at the middle) the filter's level comes to 2.4 and the echo level to 2.0, the program's default for $40.
+  A square curve like Mix's would need a filter level above the 4 that $5D can give, so it is not that.
+
+Echo Dock with these settings against the takes, Sweep, same knobs: the sum of the two sides' delays on Tape within
+0.1 ms at all three positions; Digital's and Analog's delay ranges as above; the echo's level in 100 Hz–8 kHz within
+0.8 dB on every take; the level per octave band within 2 dB from 90 Hz to 5.6 kHz (45–90 Hz: up to 2.8 dB too much on
+Analog; above 5.6 kHz, where there is little: within 1 dB on Tape, 4 dB too little on Analog).
 
 ## Open questions
 - The original's knob curves and per-model settings: only a SHI bus log of a real module (or a read of the
-  LPC935) can give them. A recording of a real module with known knob positions can give the model settings, as
-  above for Tape.
+  LPC935) can give them. Recordings of a real module with known knob positions give the settings at those
+  positions, as above.
+- Takes in Normal: the echo's level against the dry signal without Sweep's filter, the repeat gain by itself, and
+  the models' tone and saturation directly.
 - What X:$09 drives on the dock (port D, bits 0–3; default 8).
 - The X:$07 input stage (an envelope-controlled gain on L+R; off by default).

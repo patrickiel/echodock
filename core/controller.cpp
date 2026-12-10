@@ -21,9 +21,9 @@ namespace ep
 			XRepeats = 0x11, XTimeNow = 0x13, XSweepDamp = 0x15, XSwellRise = 0x1F,
 			XDuckThresh = 0x24, XDuckDepth = 0x26, XLp1 = 0x2D, XLp2 = 0x2E, XLp3 = 0x2F,
 			XBqB2 = 0x30, XBqB1 = 0x31, XBqB0 = 0x32, XBqA2 = 0x33, XBqA1 = 0x34, XBqDirect = 0x35,
-			XModDepth = 0x36, XWowDepth = 0x37, XWowHold = 0x38, XFlutDepth = 0x39, XFlutHold = 0x3A,
+			XModDepth = 0x36, XWowDepth = 0x37, XWowHold = 0x38, XFlutDepth = 0x39, XFlutHold = 0x3A, XModSmooth = 0x3B,
 			XTime = 0x3C, XTimeGlide = 0x3D, XDry = 0x3E, XWet = 0x40, XInput = 0x42, XMode = 0x4A,
-			XClear = 0x57, XSatDrive = 0x59, XSatShift = 0x5A, XSatLevel = 0x5B,
+			XClear = 0x57, XSatDrive = 0x59, XSatShift = 0x5A, XSatLevel = 0x5B, XWetLowpass = 0x5C,
 			XSweepLevel = 0x5D, XDuckRecover = 0x5E, XSweepSmooth = 0x63,
 		};
 
@@ -32,6 +32,7 @@ namespace ep
 		{
 			BSwell = 1 << 0, BSweep = 1 << 1, BLowpass = 1 << 2, BBiquad = 1 << 3, BReverse = 1 << 4,
 			BPingPong = 1 << 5, BMulti = 1 << 6, BMulti2 = 1 << 7, BDucking = 1 << 8, BSaturate = 1 << 10,
+			BWetLowpass = 1 << 11,
 		};
 
 		int32_t frac(double _v)
@@ -39,7 +40,9 @@ namespace ep
 			const auto i = static_cast<int64_t>(std::llround(_v * 8388608.0));
 			return static_cast<int32_t>(std::clamp<int64_t>(i, -8388608, 8388607) & 0xffffff);
 		}
-		int32_t samples32(double _ms) { return static_cast<int32_t>(std::llround(_ms * Fs / 1000.0) * 32) & 0xffffff; }
+		int32_t samples32(double _ms) { return static_cast<int32_t>(std::llround(_ms * Fs / 1000.0 * 32)) & 0xffffff; }
+		// the one-pole after the delay-time modulation (X:$3B), by its time constant
+		int32_t smoothing(double _ms) { return frac(1.0 - 1000.0 / (_ms * Fs)); }
 		int32_t lfoRate(double _hz) { return frac(2.0 * Pi * _hz / Fs); }
 		int32_t svfFreq(double _hz) { return frac(2.0 * std::sin(Pi * _hz / Fs)); }
 
@@ -115,7 +118,7 @@ namespace ep
 		constexpr Faded FadeOf[] = {{XWet, true}, {XInput, true}, {XDry, true}, {XRepeats, false}};
 		constexpr double FadeFrames = 0.008 * Fs;				// each way
 		constexpr uint32_t FadeInterval = 1;					// frames per step: a ramp, not a staircase
-		constexpr uint64_t SettleFrames = static_cast<uint64_t>(0.030 * Fs);	// Tape's 40 Hz high-pass rings ~5 ms
+		constexpr uint64_t SettleFrames = static_cast<uint64_t>(0.030 * Fs);	// Tape's 120 Hz high-pass settles in ~10 ms
 		constexpr uint64_t SwellFrames = 256 + 4;			// the lookahead, and a little
 
 		// _changed: another function or model
@@ -128,7 +131,7 @@ namespace ep
 				n |= FadeWet | FadeInput | FadeRepeats | NeedFlush;
 			if (d & BSwell)
 				n |= FadeDry;
-			if ((d & (BSweep | BLowpass | BBiquad | BMulti | BMulti2 | BSaturate)) || _fromLayout != _toLayout)
+			if ((d & (BSweep | BLowpass | BBiquad | BMulti | BMulti2 | BSaturate | BWetLowpass)) || _fromLayout != _toLayout)
 				n |= NeedSettle;
 			return n;
 		}
@@ -142,7 +145,9 @@ namespace ep
 
 	double Controller::mixGain(const float _knob)
 	{
-		return std::pow(std::min(1.0, 2.0 * std::clamp(_knob, 0.0f, 1.0f)), 1.6);
+		// measured on a real module: at the middle the echo is 11.5 dB below what it is at the maximum
+		const double k = std::clamp(_knob, 0.0f, 1.0f);
+		return k * k;
 	}
 
 	double Controller::dryGain(const float _knob)
@@ -154,7 +159,8 @@ namespace ep
 	{
 		// one repeat at the minimum, endless at the maximum. Tape and Analog lose highs (and Tape lows) on every
 		// pass, so they get a little more than unity there, about 0.3 dB above what their loop loses where it loses
-		// least (Tape 0.48 dB at 600 Hz); their saturation keeps it from growing without end
+		// least (Tape 0.57 dB at 650 Hz); their saturation keeps it from growing without end. A real module's repeats
+		// at the middle fit this curve (0.67), as far as its Sweep can tell: there the filter's level is in the loop too
 		const double g = 1.0 - std::pow(1.0 - std::clamp(_knob, 0.0f, 1.0f), 1.6);
 		return g * (_m == Model::Tape ? 1.10 : _m == Model::Analog ? 1.06 : 1.0);
 	}
@@ -230,7 +236,8 @@ namespace ep
 		// mono input, which reaches both sides. Summed to one channel, Multi's and Ping Pong's echoes come on one side
 		// at a time (Multi's main head at half on each), the other functions' on both
 		const bool oneSided = p.function == Function::Multi1 || p.function == Function::Multi2 || p.function == Function::PingPong;
-		const double wet = mixGain(p.mix) / (m_monoOut && !oneSided ? 8.0 : 4.0);
+		// Sweep's band-pass takes most of a wide signal away: there a real module's echo is twice as high
+		const double wet = mixGain(p.mix) * (p.function == Function::Sweep ? 2.0 : 1.0) / (m_monoOut && !oneSided ? 8.0 : 4.0);
 		const double fb = repeatGain(p.repeat, p.model) / 4.0;
 		const bool trailsOnly = !m_engaged && p.trails;
 		t[XInput] = m_engaged ? 0x7FFFFF : 0;
@@ -252,50 +259,79 @@ namespace ep
 		if (!m_engaged)
 			mode &= ~BSwell;	// the swell works on the dry signal too, which must pass as it is
 
-		// the models: tone and saturation in the loop, and the Mod knob's kind of modulation
+		// the models: tone and saturation in the loop, the Mod knob's kind of modulation, and Sweep's filter. Measured
+		// from recordings of a real module (dumps/NOTES.md, "A real module") unless said otherwise.
+		// The Mod knob: next to nothing up to the middle, then steeply up. The modulation only ever shortens the
+		// delay, so it gets no more room than the shortest head has
 		const double k = std::clamp(p.mod, 0.0f, 1.0f);
-		t[XWowDepth] = 0;
-		t[XFlutDepth] = 0;
+		const double head = p.function == Function::Multi1 ? 0.25 : p.function == Function::Multi2 ? 0.375
+			: p.function == Function::PingPong || p.function == Function::Reverse ? 0.5 : 1.0;
+		const double room = std::max(0.0, delayMs() * head - 2.0);
+		double lfo = 0, wow = 0, flutter = 0;	// ms
+		struct { double hz, low, range, damping, level; } sweep{};
 		switch (p.model)
 		{
 		case Model::Tape:
-			// measured from a recording of a real module (dumps/NOTES.md, "A real module"): every repeat loses highs
-			// and some lows; mild saturation. Wow: a random delay offset held for 5.8 s, up to 13 ms. The program
-			// moves the two sides in opposite directions, so the echo sits on one side and may jump to the other at
-			// each new value, with a quick pitch swoop. Flutter: small, fast random steps
-			mode |= BLowpass | BBiquad | BSaturate;
+			// every repeat loses highs and some lows; mild saturation. A real module's echo has less above 3 kHz than
+			// the three one-poles leave (4 dB at 6.3 kHz, 6 dB at 8 kHz), in the shape of the program's two poles on
+			// the echo output: taken to be those, the takes cannot tell them from a filter in the loop. Wow: a random
+			// delay offset held for 5.8 s, 1.3 ms with Mod at the minimum, 3.3 ms at the middle and 15.6 ms at the
+			// maximum. The program moves the two sides in opposite directions, so the echo sits on one side and may
+			// jump to the other at each new value, with a quick pitch swoop. Flutter: small, fast random steps (not
+			// measured)
+			mode |= BLowpass | BBiquad | BSaturate | BWetLowpass;
 			t[XLp1] = t[XLp2] = t[XLp3] = frac(0.5);
-			highpass(t, 100.0, 0.5);
+			t[XWetLowpass] = frac(0.32);
+			highpass(t, 120.0, 0.5);
 			saturate(t, 0.75);
 			t[XLfo1Rate] = lfoRate(5.5);
-			t[XModDepth] = samples32(0.08 * k);
-			t[XWowDepth] = samples32(13.0 * k);
+			lfo = 0.08 * k;
+			wow = 1.25 + 14.0 * std::pow(k, 2.9);
+			flutter = 0.1 + 0.15 * k;
 			t[XWowHold] = static_cast<int32_t>(5.8 * Fs);
-			t[XFlutDepth] = samples32(0.25 * k);
 			t[XFlutHold] = static_cast<int32_t>(0.07 * Fs);
+			t[XModSmooth] = smoothing(8.0);		// the program's own
+			sweep = {0.31, 125.0, 0.45, 0.18, 2.4};
 			break;
 		case Model::Analog:
-			// a darker, distorted bucket brigade: low-pass and saturation in the loop; vibrato. Not measured: deeper
-			// after a real module's owner found it far too shallow
-			mode |= BBiquad | BSaturate;
-			lowpass(t, 2600.0, 0.65);
+			// a darker, distorted bucket brigade: a steep low-pass (two poles at 2.4 kHz, Q 0.7, and three one-poles at 0.45) and
+			// saturation (not measured) in the loop. Vibrato at 4.13 Hz, 1.15 ms at the middle and 7.35 ms at the
+			// maximum, through a 51 ms smoothing that takes 40 % of it away again
+			mode |= BLowpass | BBiquad | BSaturate;
+			t[XLp1] = t[XLp2] = t[XLp3] = frac(0.45);
+			lowpass(t, 2400.0, 0.7);
 			saturate(t, 1.3);
-			t[XLfo1Rate] = lfoRate(4.5);
-			t[XModDepth] = samples32(1.5 * k);
+			t[XLfo1Rate] = lfoRate(4.13);
+			lfo = 7.35 * std::pow(k, 2.7);
+			t[XModSmooth] = smoothing(51.0);
+			sweep = {0.376, 80.0, 0.43, 0.27, 1.4};
 			break;
 		case Model::Digital:
-			// clean; chorus. Not measured: deeper after a real module's owner found it far too shallow
-			t[XLfo1Rate] = lfoRate(0.6);
-			t[XModDepth] = samples32(6.0 * k);
+			// clean. Chorus at 0.57 Hz, 1.4 ms at the middle and 28.9 ms at the maximum, through a 179 ms smoothing.
+			// That makes the two sides differ: the left one follows the sine, the right one moves at one step (1/32
+			// sample) per sample at most and not at all below 5.5 ms, so up to the middle only the left side moves
+			t[XLfo1Rate] = lfoRate(0.571);
+			lfo = 28.9 * std::pow(k, 4.35);
+			t[XModSmooth] = smoothing(179.0);
+			sweep = {0.376, 80.0, 0.65, 0.45, 1.0};
 			break;
 		}
+		const double fit = std::min(1.0, room / std::max(1e-9, lfo + wow + flutter));
+		t[XModDepth] = samples32(lfo * fit);
+		t[XWowDepth] = samples32(wow * fit);
+		t[XFlutDepth] = samples32(flutter * fit);
 
 		// function settings
-		t[XLfo2Rate] = lfoRate(0.25);			// Sweep: the filter goes up and down twice per cycle
-		t[XSweepBase] = svfFreq(250.0);
-		t[XSweepRange] = frac(2.0 * std::sin(Pi * 2500.0 / Fs) - 2.0 * std::sin(Pi * 250.0 / Fs));
-		t[XSweepDamp] = frac(0.5);			// a broad band: the echoes pass through it again on every repeat
-		t[XSweepLevel] = frac(0.34);
+		// Sweep: a band-pass (damping d: Q = 1 / 2d, unity at its centre) in the loop, one per side. Its frequency
+		// goes from low to low + range (as 2 sin(pi f / Fs)) and back twice per cycle of LFO 2, on the left as
+		// 1 - |sin| and on the right as sin^4: opposite, so the echo wanders from side to side. A real module has it
+		// wider on Digital (80 Hz .. 4 kHz, Q 1.1, every 1.33 s) than on Analog (2.7 kHz, Q 1.9) and Tape (125 Hz ..
+		// 2.8 kHz, Q 2.8, every 1.61 s), and higher in level where it is narrower
+		t[XLfo2Rate] = lfoRate(sweep.hz);
+		t[XSweepBase] = svfFreq(sweep.low);
+		t[XSweepRange] = frac(sweep.range);
+		t[XSweepDamp] = frac(sweep.damping);
+		t[XSweepLevel] = frac(sweep.level / 4.0);
 		t[XSweepSmooth] = 0;
 		t[XDuckThresh] = frac(0.02);
 		t[XDuckDepth] = frac(0.85);
