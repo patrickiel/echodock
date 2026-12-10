@@ -4,8 +4,8 @@
 
 python3 -I tools/check.py [flash.bin]   (default dumps/flash.bin)
 
-Each check renders a short signal and measures the output: echo times, levels, tap tempo, bypass, and that every
-model and function plays something sensible. Exits 1 if any check fails.
+Each check renders a short signal and measures the output: echo times, levels, tap tempo, bypass, Tape's tuning, and
+that every model and function plays something sensible. Exits 1 if any check fails.
 """
 import array
 import math
@@ -114,6 +114,23 @@ def main():
             wet = rms([x - y for x, y in zip(L[a:b], DL[a:b])]) + rms([x - y for x, y in zip(R[a:b], DR[a:b])])
             peak = max(max(abs(v) for v in L), max(abs(v) for v in R))
             check(f"{m} {fn}", wet > 0.002 and peak < 0.99, f"echo rms {wet:.4f}, peak {peak:.3f}; {info}")
+
+    # Tape's wander (ep::TapeTune): it moves the two sides apart, so with both depths at 0 they are the same; flutter
+    # alone does more the deeper it is; the wow's hold time and the glide reach the program too
+    def tape(**kw):
+        L, R, _ = render(image, model="tape", time=0.3, mix=1.0, repeat=0, mod=0, signal="sine:440", seconds=8.0, **kw)
+        a = int(1.0 * RATE)
+        return L[a:], rms([x - y for x, y in zip(L[a:], R[a:])]) / max(1e-9, rms(L[a:]))
+    L0, d0 = tape()
+    _, none = tape(**{"wow-depth": 0, "flutter-depth": 0})
+    check("tape tuning: no wander with both depths at 0", none < 1e-4 and d0 > 0.3, f"sides differ by {none:.5f}, by {d0:.2f} as it comes")
+    _, f1 = tape(**{"wow-depth": 0})
+    _, f2 = tape(**{"wow-depth": 0, "flutter-depth": 2})
+    check("tape tuning: flutter depth", f1 > 0.02 and f2 > 3 * f1, f"sides differ by {f1:.3f} at 0.25 ms, {f2:.3f} at 2 ms")
+    for name, kw in (("wow time", {"wow-time": 1.0}), ("flutter time", {"flutter-time": 300}), ("glide", {"glide": 150})):
+        L1, _ = tape(**kw)
+        d = rms([x - y for x, y in zip(L0, L1)]) / rms(L0)
+        check(f"tape tuning: {name} changes the echo", d > 0.05, f"{d:.2f} of the echo")
 
     # endless repeats stay bounded
     for m in MODELS:

@@ -52,12 +52,16 @@ If the plugin says *unknown program*, the read was probably bad (check the chip 
 
 The module's own:
 
-- **Mix**, **Repeat**, **Time**, **Mod**. Mix is equal echo and dry at the middle; above that the dry fades out, until only echo remains.
+- **Mix**, **Repeat**, **Time**, **Mod**. Mix brings the echo in gently (12 dB under the dry signal at the middle); above the middle the dry fades out, until only echo remains.
 - **Function**: Normal, Tap 8th triplet, Tap dotted 8th, Slap, Swell, Sweep, Ducking, Multi 1, Multi 2, Ping Pong, Reverse.
 - **Model** (Tape, Digital, Analog) and **Trails** switches.
 - **Footswitch** turns the effect on and off (lit when on). In bypass the dry signal always passes.
 - **TAP** sets the tempo: two taps set it, further taps within 3 s are averaged in. Turning Time takes over again. The delay time shows under Time, marked *(tap)* when tapped.
 - Knobs: drag up/down, Shift for fine control, double-click for the middle.
+
+Not on the module:
+
+- **Tape tuning** (button in the bar): five sliders for the Tape model's wander, which the module sets by itself. Wow depth and wow time are the slow drift of the delay time, flutter depth and flutter time the fast one, and glide is how fast the delay time moves to each new value. The depths are what Mod at the maximum gives; less Mod gives less. They start at this project's settings (the wow measured from a real module), are saved with the project and can be automated. Drag sideways, Shift for fine control, double-click for the default. Which values the wander takes, and on which side, is the DSP program's own and cannot be set.
 
 Changing function or model restarts the delay line: existing echoes fade out and new ones start (after about 40 ms when the feedback loop changes).
 

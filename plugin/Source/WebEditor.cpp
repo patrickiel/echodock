@@ -13,7 +13,14 @@ namespace
 {
 	constexpr int g_width = 640, g_height = 746;	// the page: a 36 px bar, and the pedal at 640 x 710, which scales to fit
 	const char* g_event = "echodock";
-	const juce::StringArray g_floats{"mix", "repeat", "time", "mod"};
+	// the four knobs and Tape's tuning sliders: the page gets and sends them from 0 to 1
+	const juce::StringArray g_floats = []
+	{
+		juce::StringArray ids{"mix", "repeat", "time", "mod"};
+		for (const auto& t : ep::TapeTuneInfos)
+			ids.add(t.id);
+		return ids;
+	}();
 	const juce::StringArray g_choices{"function", "model"};
 	const juce::StringArray g_toggles{"trails", "on"};
 

@@ -278,7 +278,8 @@ namespace ep
 			// delay offset held for 5.8 s, 1.3 ms with Mod at the minimum, 3.3 ms at the middle and 15.6 ms at the
 			// maximum. The program moves the two sides in opposite directions, so the echo sits on one side and may
 			// jump to the other at each new value, with a quick pitch swoop. Flutter: small, fast random steps (not
-			// measured)
+			// measured). The panel's TapeTune scales the two depths and sets the hold times and the smoothing; its
+			// defaults leave all of them as said here
 			mode |= BLowpass | BBiquad | BSaturate | BWetLowpass;
 			t[XLp1] = t[XLp2] = t[XLp3] = frac(0.5);
 			t[XWetLowpass] = frac(0.32);
@@ -286,11 +287,11 @@ namespace ep
 			saturate(t, 0.75);
 			t[XLfo1Rate] = lfoRate(5.5);
 			lfo = 0.08 * k;
-			wow = 1.25 + 14.0 * std::pow(k, 2.9);
-			flutter = 0.1 + 0.15 * k;
-			t[XWowHold] = static_cast<int32_t>(5.8 * Fs);
-			t[XFlutHold] = static_cast<int32_t>(0.07 * Fs);
-			t[XModSmooth] = smoothing(8.0);		// the program's own
+			wow = (1.25 + 14.0 * std::pow(k, 2.9)) * std::clamp(p.tape.wowDepth, 0.0, 100.0) / TapeTune{}.wowDepth;
+			flutter = (0.1 + 0.15 * k) * std::clamp(p.tape.flutterDepth, 0.0, 100.0) / TapeTune{}.flutterDepth;
+			t[XWowHold] = static_cast<int32_t>(std::clamp(p.tape.wowTime, 0.01, 60.0) * Fs);
+			t[XFlutHold] = static_cast<int32_t>(std::clamp(p.tape.flutterTime, 1.0, 60000.0) / 1000.0 * Fs);
+			t[XModSmooth] = smoothing(std::clamp(p.tape.glide, 0.5, 2000.0));	// 8 ms is the program's own
 			sweep = {0.31, 125.0, 0.45, 0.18, 2.4};
 			break;
 		case Model::Analog:

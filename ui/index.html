@@ -8,7 +8,8 @@
 <!--
   Editor page of the Echo Dock plugin, shown in its WebView. The whole pedal, in this project's own flat design:
   the face on top (Mix, Repeat, Time; Mod and the function knob; the model and trails switches; tap tempo) and the
-  footswitch below, lit while the effect is on.
+  footswitch below, lit while the effect is on. Over the footswitch, when opened from the bar: Tape tuning, five
+  sliders for what the module's panel has no controls for.
   Bridge to the host: see the end of the script.
 -->
 <style>
@@ -38,6 +39,7 @@ html, body { margin: 0; height: 100%; color: var(--bar-ink); background: var(--p
 #bar button:hover { border-color: var(--bar-muted); }
 #status { flex: 1; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #status.note { color: var(--bar-ink); }
+#bar button.on { border-color: var(--bar-ink); }
 
 /* ---------------------------------------------------------------- the enclosure: face on top, footswitch below */
 #pedal { position: absolute; left: 20px; top: 10px; width: 600px; height: 690px; border-radius: 24px;
@@ -83,6 +85,25 @@ body.empty #face, body.empty #pad { opacity: .35; pointer-events: none; }
   background: var(--control); }
 #tap.down { background: var(--control-down); }
 
+/* Tape tuning: a charcoal panel over the lower part of the pedal, in the stage so that it scales with it */
+#tune { display: none; position: absolute; left: 36px; top: 492px; width: 568px; height: 192px; padding: 8px 16px 0; border-radius: 6px;
+  background: var(--control); color: var(--mark); font-size: 13px; }
+#tune.open { display: block; }
+body.empty #tune { opacity: .35; pointer-events: none; }
+#tune .head { display: flex; align-items: center; gap: 12px; height: 28px; }
+#tune .head b { font-size: 14px; letter-spacing: .14em; }
+#tune .head span { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tune .head button { flex: none; font: inherit; padding: 2px 10px; border: 1px solid var(--control-down); border-radius: 6px; background: transparent;
+  color: var(--mark); cursor: pointer; }
+#tune .head button:hover { border-color: var(--muted); }
+#tune .row { display: grid; grid-template-columns: 128px 1fr 84px; align-items: center; height: 30px; }
+#tune .row .name { font-weight: 600; letter-spacing: .06em; color: var(--muted); }
+#tune .row .num { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+#tune.off .row { opacity: .4; }
+.sl { position: relative; height: 30px; cursor: ew-resize; touch-action: none; }
+.sl::before { content: ""; position: absolute; left: 0; right: 0; top: 13px; height: 4px; border-radius: 2px; background: var(--control-down); }
+.sl .thumb { position: absolute; top: 5px; width: 10px; height: 20px; border-radius: 3px; background: var(--mark); }
+
 /* no image installed yet */
 #drop { display: none; position: absolute; left: 0; right: 0; top: 36px; bottom: 0; padding: 12px; z-index: 6; align-items: center; justify-content: center; text-align: center; }
 body.empty #drop, body.dragging #drop { display: flex; }
@@ -114,6 +135,7 @@ body.preview #drop .close { display: block; }
 <div id="bar">
   <button id="add">Add flash image&hellip;</button>
   <button id="about">About</button>
+  <button id="tunebtn" title="Tape's wow and flutter, which the pedal has no knobs for">Tape tuning</button>
   <span id="status"></span>
 </div>
 <div id="view"><div id="stage">
@@ -130,6 +152,9 @@ body.preview #drop .close { display: block; }
     </div>
     <div id="divider">ECHO DOCK</div>
     <div id="pad" title="Footswitch: effect on and off" role="button" aria-pressed="false" aria-label="Effect off"></div>
+  </div>
+  <div id="tune">
+    <div class="head"><b>TAPE TUNING</b><span id="tunenote"></span><button id="tunereset" title="All five back to the measured settings">Reset</button><button id="tuneclose">Close</button></div>
   </div>
 </div></div>
 <div id="drop"><div class="box">
@@ -322,11 +347,72 @@ function renderSlide(sel, n, i) {
 }
 function setModel(i, fromUi) {
   S.model = i; renderSlide("#model", 3, i);
+  showTuneModel();
   if (fromUi) bridge.send("choice", { id: "model", value: i });
 }
 function setTrails(on, fromUi) {
   S.trails = on; renderSlide("#trails", 2, on ? 1 : 0);
   if (fromUi) bridge.send("toggle", { id: "trails", value: on });
+}
+
+// ---------------------------------------------------------------- Tape tuning
+// What lies behind Mod on Tape, in its own units. The host has each as a parameter from 0 to 1 over the same range:
+// id, name, unit, min, max, default, by ratio (log), decimals, title. As ep::TapeTuneInfos in core/controller.h.
+const TUNE = [
+  ["tapeWowDepth", "WOW DEPTH", "ms", 0, 30, 15.25, false, 2, "The slow wander of the delay time, with Mod at the maximum. Less Mod gives less of it"],
+  ["tapeWowTime", "WOW TIME", "s", 0.5, 12, 5.8, true, 2, "How long each wow value is held"],
+  ["tapeFlutterDepth", "FLUTTER DEPTH", "ms", 0, 2, 0.25, false, 2, "The fast, small steps of the delay time, with Mod at the maximum"],
+  ["tapeFlutterTime", "FLUTTER TIME", "ms", 10, 500, 70, true, 0, "How long each flutter value is held"],
+  ["tapeGlide", "GLIDE", "ms", 1, 200, 8, true, 1, "How fast the delay time moves to each new value"],
+];
+const tuneValue = ([, , , lo, hi, , log], n) => log ? lo * Math.pow(hi / lo, n) : lo + (hi - lo) * n;
+const tuneNorm = ([, , , lo, hi, , log], v) => log ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo);
+const T = Object.fromEntries(TUNE.map((t) => [t[0], tuneNorm(t, t[5])]));	// 0..1, as the host has them
+function renderTune(id) {
+  const t = TUNE.find((x) => x[0] === id), row = document.querySelector(`#tune .row[data-id="${id}"]`);
+  if (!row) return;
+  row.querySelector(".thumb").style.left = `calc(${T[id]} * (100% - 10px))`;
+  row.querySelector(".num").textContent = `${tuneValue(t, T[id]).toFixed(t[7])} ${t[2]}`;
+}
+function setTune(id, n, fromUi) {
+  T[id] = Math.min(1, Math.max(0, n));
+  renderTune(id);
+  if (fromUi) bridge.send("param", { id, value: T[id] });
+}
+function showTuneModel() {
+  $("#tune").classList.toggle("off", S.model !== 0);
+  $("#tunenote").textContent = S.model === 0 ? "" : "works on the Tape model only";
+}
+function buildTune() {
+  const box = $("#tune");
+  for (const t of TUNE) {
+    const id = t[0], row = document.createElement("div");
+    row.className = "row"; row.dataset.id = id; row.title = t[8];
+    row.innerHTML = `<div class="name">${t[1]}</div><div class="sl"><div class="thumb"></div></div><div class="num"></div>`;
+    box.appendChild(row);
+    // dragged from where it is, by the distance moved: a click does not make it jump. Shift for fine steps
+    const sl = row.querySelector(".sl");
+    let x0 = 0, n0 = 0;
+    sl.addEventListener("pointerdown", (e) => {
+      sl.setPointerCapture(e.pointerId); x0 = e.clientX; n0 = T[id];
+      bridge.send("gesture", { id, begin: true });
+    });
+    sl.addEventListener("pointermove", (e) => {
+      if (!sl.hasPointerCapture(e.pointerId)) return;
+      setTune(id, n0 + (e.clientX - x0) / sl.getBoundingClientRect().width / (e.shiftKey ? 8 : 1), true);
+    });
+    const end = (e) => { if (sl.hasPointerCapture(e.pointerId)) { sl.releasePointerCapture(e.pointerId); bridge.send("gesture", { id, begin: false }); } };
+    sl.addEventListener("pointerup", end);
+    sl.addEventListener("pointercancel", end);
+    sl.addEventListener("dblclick", () => setTune(id, tuneNorm(t, t[5]), true));
+    sl.addEventListener("wheel", (e) => { e.preventDefault(); setTune(id, T[id] - Math.sign(e.deltaY) * (e.shiftKey ? 0.002 : 0.01), true); }, { passive: false });
+    renderTune(id);
+  }
+  const open = (on) => { box.classList.toggle("open", on); $("#tunebtn").classList.toggle("on", on); };
+  $("#tunebtn").addEventListener("click", () => open(!box.classList.contains("open")));
+  $("#tuneclose").addEventListener("click", () => open(false));
+  $("#tunereset").addEventListener("click", () => TUNE.forEach((t) => setTune(t[0], tuneNorm(t, t[5]), true)));
+  return open;
 }
 
 // ---------------------------------------------------------------- footswitch, tap
@@ -396,7 +482,7 @@ window.echodock = {
     document.body.classList.toggle("empty", !S.installed);
     showStatus();
   },
-  setParam: (id, v) => setKnob(id, v, false),
+  setParam: (id, v) => { if (id in T) setTune(id, v, false); else setKnob(id, v, false); },
   setChoice: (id, i) => { if (id === "function") setFunc(i, false); else if (id === "model") setModel(i, false); },
   setToggle: (id, on) => { if (id === "trails") setTrails(on, false); else if (id === "on") { setOn(on); showStatus(); } },
   // quarter note and delay time (ms), whether tap tempo set them, and the number of taps so far. The delay time is
@@ -430,14 +516,16 @@ buildFunc();
 buildSlide("#model", MODELS, (i) => setModel(i, true));
 buildSlide("#trails", ["OFF", "ON"], (i) => setTrails(i === 1, true));
 setupFeet();
+const openTune = buildTune();
 Object.keys(S.k).forEach(renderKnob);
 setFunc(S.func, false); setModel(S.model, false); setTrails(S.trails, false); setOn(S.on);
 if (!bridge.live) {
   document.body.classList.add("preview");
-  const q = new URLSearchParams(location.search);	// for previewing in a browser: ?demo, &about
+  const q = new URLSearchParams(location.search);	// for previewing in a browser: ?demo, &about, &tune
   if (q.has("demo")) window.echodock.setFlash(true, "1.02");
   else $("#status").textContent = "preview: not running in the plugin";
   if (q.has("about")) $("#legal").classList.add("open");
+  if (q.has("tune")) openTune(true);
   $("#dropclose").addEventListener("click", () => document.body.classList.remove("empty"));
 }
 </script>

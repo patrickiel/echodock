@@ -5,6 +5,7 @@
 // module's microcontroller. The dock runs at 39 060 Hz; two resamplers connect it to the host's rate.
 
 #include <atomic>
+#include <iterator>
 #include <memory>
 #include <vector>
 
@@ -20,6 +21,8 @@ class EchoDockProcessor : public juce::AudioProcessor, private juce::Timer
 public:
 	static constexpr int NumKnobs = 4;
 	static constexpr const char* KnobIds[NumKnobs] = {"mix", "repeat", "time", "mod"};
+	// Tape's wander (ep::TapeTune): parameters in their own units, not on the pedal's face
+	static constexpr int NumTune = static_cast<int>(std::size(ep::TapeTuneInfos));
 
 	EchoDockProcessor();
 	~EchoDockProcessor() override;
@@ -89,6 +92,7 @@ private:
 
 	juce::AudioProcessorValueTreeState m_state;
 	std::atomic<float>* m_knobs[NumKnobs]{};
+	std::atomic<float>* m_tune[NumTune]{};
 	std::atomic<float>* m_function = nullptr;
 	std::atomic<float>* m_model = nullptr;
 	std::atomic<float>* m_trails = nullptr;

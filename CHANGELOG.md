@@ -12,6 +12,7 @@ Measured from nine recordings of a real module:
 - Mix brings the echo in more gently: at the middle it is 12 dB under the dry signal, where it used to be as loud. New instances start with Mix at the middle.
 - Analog's repeats lose more of their highs.
 - Tape's echo is darker above 3 kHz (6 dB less at 8 kHz).
+- New: Tape tuning, opened from the bar. Five sliders for what the pedal has no knobs for: the depth and the hold time of Tape's wow and of its flutter, and how fast the delay time glides to each new value. They start at the measured settings, are saved with the project and can be automated.
 - Projects saved with an older version open with the same knob settings but sound different: the echo is quieter below the maximum of Mix, and Mod is weaker below the middle and stronger above. Check Mix and Mod in them.
 
 ## 0.2.0 (2026-12-09)

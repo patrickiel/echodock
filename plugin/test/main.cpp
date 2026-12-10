@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Patrick Demichiel
 // Offline check of the plugin processor at a host rate: import, an echo at the time the controller says, the
-// reported latency, tap tempo, the footswitch, a state round trip, the Mix knob, mono and stereo buses, and no clicks
-// from the function knob and the model switch.
+// reported latency, tap tempo, the footswitch, a state round trip, the Mix knob, mono and stereo buses, no clicks
+// from the function knob and the model switch, and Tape's tuning parameters.
 // Usage: echodocktest <flash image, folder or zip> [host rate]. Exits 1 if a check fails.
 #include <array>
 #include <cmath>
@@ -293,6 +293,66 @@ namespace
 		}
 	}
 
+	// Tape's tuning: five parameters in their own units, at the controller's settings by default; a project saved
+	// without them gets those; and they reach the DSP: the wander moves the two sides apart, with both depths at 0
+	// they are the same
+	void tapeTuning(const double _sr)
+	{
+		auto value = [](juce::AudioProcessor& _p, const char* _id)
+		{
+			auto* p = dynamic_cast<EchoDockProcessor&>(_p).state().getParameter(_id);
+			return p->convertFrom0to1(p->getValue());
+		};
+		auto atDefaults = [&](juce::AudioProcessor& _p, std::string& _detail)
+		{
+			bool ok = true;
+			const ep::TapeTune tune;
+			for (const auto& t : ep::TapeTuneInfos)
+			{
+				const float v = value(_p, t.id);
+				ok = ok && std::abs(v - tune.*t.field) < 1e-3 * (tune.*t.field);
+				_detail += std::string(_detail.empty() ? "" : ", ") + juce::String(v, 2).toStdString() + " " + t.unit;
+			}
+			return ok;
+		};
+
+		std::unique_ptr<juce::AudioProcessor> p(createPluginFilter());
+		std::string detail;
+		check("tape tuning: defaults", atDefaults(*p, detail), detail);
+
+		// a state from before 0.3.0: the same without these parameters
+		juce::MemoryBlock state;
+		p->getStateInformation(state);
+		auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
+		int removed = 0;
+		for (const auto& t : ep::TapeTuneInfos)
+			if (auto* child = xml->getChildByAttribute("id", t.id)) { xml->removeChildElement(child, true); ++removed; }
+		juce::MemoryBlock old;
+		juce::AudioProcessor::copyXmlToBinary(*xml, old);
+		for (const auto& t : ep::TapeTuneInfos)
+			setParam(*p, t.id, 0.9f);
+		p->setStateInformation(old.getData(), static_cast<int>(old.getSize()));
+		detail.clear();
+		const bool ok = atDefaults(*p, detail);
+		check("tape tuning: a state without them gives the defaults", ok && removed == EchoDockProcessor::NumTune, detail);
+
+		auto sides = [&](const bool _still)
+		{
+			auto q = withLayout(2, 2, _sr);
+			setParam(*q, "model", 0.0f);
+			setParam(*q, "mix", 1.0f);
+			setParam(*q, "mod", 0.0f);
+			if (_still) { setParam(*q, "tapeWowDepth", 0.0f); setParam(*q, "tapeFlutterDepth", 0.0f); }
+			const auto y = run(*q, 2, 2, _sr, 4.0, [&](const int _i) { const auto v = static_cast<float>(0.25 * std::sin(2 * M_PI * 440.0 * _i / _sr)); return Frame{v, v}; });
+			double d = 0, e = 0;
+			for (size_t i = static_cast<size_t>(_sr); i < y.size(); ++i) { d += (y[i][0] - y[i][1]) * (y[i][0] - y[i][1]); e += y[i][0] * y[i][0]; }
+			return std::sqrt(d / std::max(1e-12, e));
+		};
+		const double wander = sides(false), still = sides(true);
+		check("tape tuning: the depths reach the DSP", wander > 0.3 && still < 1e-3,
+			"sides differ by " + std::to_string(wander) + " as it comes, " + std::to_string(still) + " with both at 0");
+	}
+
 	// The function knob through every position and back, then the model switch, over a steady 110 Hz sine: its second
 	// difference is small, so a step stands out. The largest stays near what the functions make themselves (Reverse's
 	// crossfades); a block switched mid-signal makes 0.1 to 0.6
@@ -412,6 +472,7 @@ int main(int argc, char** argv)
 	stereoSource(sr);
 	monoAndStereo(sr);
 	switches(sr);
+	tapeTuning(sr);
 
 	folder.deleteRecursively();
 	std::printf("%s\n", g_failed ? "FAILED" : "all passed");

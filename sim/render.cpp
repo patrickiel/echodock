@@ -7,12 +7,13 @@
 //        sweep|ducking|multi1|multi2|pingpong|reverse] [--mix v] [--repeat v] [--time v] [--mod v] [--trails]
 //        [--tap seconds ...] [--off seconds] [--on seconds] [--switch seconds function|model ...]
 //        [--in file.wav | --signal impulse|pluck|noise|sine[:hz]|silence] [--seconds s] [--mono]
-//        [--set addr=value ...]
+//        [--set addr=value ...] [--wow-depth ms] [--wow-time s] [--flutter-depth ms] [--flutter-time ms] [--glide ms]
 //
 // file.wav must be at 39 060 Hz. Knob values are 0..1. --tap / --off / --on happen at that time in the output, and so
 // does --switch: the function knob or the model switch turned to that position. The sine is 440 Hz unless given.
 // --set writes a word into the DSP's X memory (both in hex) after the controller's first update, over what the
 // controller wrote there: for trying a setting. It holds as long as the controller's own value does not change.
+// --wow-depth to --glide are Tape's wander (ep::TapeTune).
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -71,6 +72,11 @@ int main(int argc, char** argv)
 		else if (a == "--time") panel.time = num();
 		else if (a == "--mod") panel.mod = num();
 		else if (a == "--trails") panel.trails = true;
+		else if (a == "--wow-depth") panel.tape.wowDepth = num();
+		else if (a == "--wow-time") panel.tape.wowTime = num();
+		else if (a == "--flutter-depth") panel.tape.flutterDepth = num();
+		else if (a == "--flutter-time") panel.tape.flutterTime = num();
+		else if (a == "--glide") panel.tape.glide = num();
 		else if (a == "--mono") stereo = false;
 		else if (a == "--set")
 		{

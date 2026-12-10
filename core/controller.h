@@ -22,12 +22,42 @@ namespace ep
 	constexpr int NumFunctions = 11;
 	constexpr int NumModels = 3;
 
+	// Tape's wander, which the module's panel has no controls for: what lies behind its Mod knob on Tape, to tune by
+	// ear against a real module. The defaults are the controller's own settings: the wow measured from recordings of a
+	// real module, the flutter tuned by ear. Which values come up, and on which side, is the DSP program's own random
+	// generator and cannot be set
+	struct TapeTune
+	{
+		double wowDepth = 15.25;		// ms with Mod at the maximum: the slow random wander. Less Mod gives less of it
+		double wowTime = 5.8;			// s each wow value is held
+		double flutterDepth = 0.25;		// ms with Mod at the maximum: the fast random steps
+		double flutterTime = 70.0;		// ms each flutter value is held
+		double glide = 8.0;				// ms: the time constant the delay time moves to each new value with
+	};
+	// the same for a UI: a parameter id, a name, the unit and the range (log: evenly spaced by ratio)
+	struct TapeTuneInfo
+	{
+		const char* id; const char* name; const char* unit;
+		double TapeTune::* field;
+		double min, max;
+		bool log;
+	};
+	inline constexpr TapeTuneInfo TapeTuneInfos[] =
+	{
+		{"tapeWowDepth", "Tape Wow Depth", "ms", &TapeTune::wowDepth, 0.0, 30.0, false},
+		{"tapeWowTime", "Tape Wow Time", "s", &TapeTune::wowTime, 0.5, 12.0, true},
+		{"tapeFlutterDepth", "Tape Flutter Depth", "ms", &TapeTune::flutterDepth, 0.0, 2.0, false},
+		{"tapeFlutterTime", "Tape Flutter Time", "ms", &TapeTune::flutterTime, 10.0, 500.0, true},
+		{"tapeGlide", "Tape Glide", "ms", &TapeTune::glide, 1.0, 200.0, true},
+	};
+
 	struct Panel
 	{
 		float mix = 0.5f, repeat = 0.35f, time = 0.45f, mod = 0.0f;	// 0..1
 		Function function = Function::Normal;
 		Model model = Model::Digital;
 		bool trails = false;
+		TapeTune tape;					// not on the module's panel
 	};
 
 	class Controller

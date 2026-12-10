@@ -21,6 +21,8 @@ EchoDockProcessor::EchoDockProcessor()
 {
 	for (int k = 0; k < NumKnobs; ++k)
 		m_knobs[k] = m_state.getRawParameterValue(KnobIds[k]);
+	for (int k = 0; k < NumTune; ++k)
+		m_tune[k] = m_state.getRawParameterValue(ep::TapeTuneInfos[k].id);
 	m_function = m_state.getRawParameterValue("function");
 	m_model = m_state.getRawParameterValue("model");
 	m_trails = m_state.getRawParameterValue("trails");
@@ -59,6 +61,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout EchoDockProcessor::createLay
 	l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"model", 1}, "Model", modelNames(), static_cast<int>(defaults.model)));
 	l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"trails", 1}, "Trails", defaults.trails));
 	l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"on", 1}, "On", true));
+
+	// Tape's wander, in its own units. Added in 0.3.0 (version hint 2); a project saved before has none of them and
+	// gets the defaults
+	const ep::TapeTune tune;
+	for (const auto& t : ep::TapeTuneInfos)
+	{
+		const auto lo = static_cast<float>(t.min), hi = static_cast<float>(t.max);
+		auto range = t.log
+			? juce::NormalisableRange<float>(lo, hi,
+				[](const float _lo, const float _hi, const float _n) { return _lo * std::pow(_hi / _lo, _n); },
+				[](const float _lo, const float _hi, const float _v) { return juce::jlimit(0.0f, 1.0f, std::log(_v / _lo) / std::log(_hi / _lo)); })
+			: juce::NormalisableRange<float>(lo, hi);
+		l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{t.id, 2}, t.name, range, static_cast<float>(tune.*t.field),
+			juce::AudioParameterFloatAttributes().withLabel(t.unit)
+				.withStringFromValueFunction([](const float _v, int) { return juce::String(_v, 2); })));
+	}
 	return l;
 }
 
@@ -127,6 +145,8 @@ ep::Panel EchoDockProcessor::panelNow() const
 	p.function = static_cast<ep::Function>(juce::jlimit(0, ep::NumFunctions - 1, juce::roundToInt(m_function->load())));
 	p.model = static_cast<ep::Model>(juce::jlimit(0, ep::NumModels - 1, juce::roundToInt(m_model->load())));
 	p.trails = m_trails->load() > 0.5f;
+	for (int k = 0; k < NumTune; ++k)
+		p.tape.*ep::TapeTuneInfos[k].field = m_tune[k]->load();
 	return p;
 }
 

@@ -168,6 +168,7 @@ What it does in place of the LPC935, all designed:
 | Mix | $40 echo = k² × input (measured at the middle), $3E dry = min(1, 2(1 - k))^1.6 (full in bypass): the dry signal at full up to the middle, echo only at the maximum |
 | Mod (measured) | depth d, then through the one-pole $3B. Digital: chorus, 0.571 Hz, d = 28.9 ms × k^4.35, τ 179 ms. Analog: vibrato, 4.13 Hz, d = 7.35 ms × k^2.7, τ 51 ms. Tape: random wow (1.25 + 14 k^2.9 ms, 5.8 s holds), τ 8 ms (the program's own); flutter (0.1 + 0.15 k ms, 70 ms holds) and a 5.5 Hz LFO (0.08 k ms) not measured. All of it scaled down to fit the shortest head less 2 ms |
 | Tape | bits 2, 3, A, B: three one-poles at 0.5, a 120 Hz high-pass (Q 0.5), the output low-pass at 0.32, saturation drive 0.75 (the filters measured) |
+| Tape tuning (not on the module) | five plugin parameters behind Tape's Mod, for tuning by ear: wow depth ($37, ms at Mod's maximum, scales the curve), wow time ($38), flutter depth ($39), flutter time ($3A), glide ($3B). Their defaults are the settings above |
 | Analog | bits 2, 3, A: 2.4 kHz low-pass (Q 0.7) and three one-poles at 0.45 (measured through Sweep), saturation drive 1.3 |
 | Digital | no tone blocks |
 | Sweep (measured) | LFO 2, $10 low end, $0F range, $15 damping, $5D level × 4. Tape: 0.31 Hz, 125 Hz, 0.45, 0.18, 2.4. Digital: 0.376 Hz, 80 Hz, 0.65, 0.45, 1.0. Analog: 0.376 Hz, 80 Hz, 0.43, 0.27, 1.4. The echo ($40) twice as high as in the other functions |
